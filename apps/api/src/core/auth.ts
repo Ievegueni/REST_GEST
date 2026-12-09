@@ -8,6 +8,7 @@ import {
   type Plan,
 } from '@restgest/shared';
 import { sha256 } from './crypto';
+import { notePosAgentSeen } from './pos-agent-seen';
 import { AppError } from './errors';
 import { prisma, tenantDb, type TenantDb } from './prisma';
 
@@ -151,5 +152,6 @@ export async function authenticateAgent(req: FastifyRequest) {
       'UNAUTHORIZED',
       'Chave do agente inválida: gere uma nova em Definições → Mesas',
     );
+  notePosAgentSeen(unit.id, unit.name);
   req.auth = { ...(await systemAuth(unit.tenantId, [unit.id])), userId: unit.posAgentUserId };
 }
