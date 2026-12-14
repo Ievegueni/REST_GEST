@@ -47,9 +47,14 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // ao sol: brilho no máximo enquanto a app está aberta (o sistema repõe ao sair)
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL;
+        getWindow().setAttributes(lp);
         nfc = NfcAdapter.getDefaultAdapter(this);
 
         web = new WebView(this);
+        web.setBackgroundColor(0xFF05070B); // tema escuro do terminal, sem clarão branco ao abrir
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);

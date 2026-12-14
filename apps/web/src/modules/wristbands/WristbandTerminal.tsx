@@ -81,7 +81,7 @@ export function WristbandTerminal() {
 }
 
 function Screen({ children }: { children?: ReactNode }) {
-  return <div className="min-h-dvh bg-gray-50">{children}</div>;
+  return <div className="terminal-dark min-h-dvh bg-gray-50">{children}</div>;
 }
 
 /** Primeira vez: chave do terminal desta unidade (o gerente gera-a no RestoGest). */

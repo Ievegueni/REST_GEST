@@ -80,3 +80,54 @@
     white-space: nowrap;
   }
 }
+
+/*
+ * Terminal das pulseiras (telemóvel ao sol): tema escuro de alto contraste.
+ * Só troca as variáveis da paleta dentro do terminal; o resto da plataforma fica claro.
+ */
+.terminal-dark {
+  color-scheme: dark;
+  --color-gray-50: #05070b;
+  --color-gray-100: #1f2937;
+  --color-gray-200: #374151;
+  --color-gray-300: #4b5563;
+  --color-gray-400: #9ca3af;
+  --color-gray-500: #cbd5e1;
+  --color-gray-600: #e2e8f0;
+  --color-gray-700: #f1f5f9;
+  --color-gray-800: #f8fafc;
+  --color-gray-900: #ffffff;
+  --color-slate-600: #e2e8f0;
+  --color-red-50: #3b0d0d;
+  --color-red-200: #7f1d1d;
+  --color-red-300: #991b1b;
+  --color-red-500: #f87171;
+  --color-red-600: #fca5a5;
+  --color-red-700: #fecaca;
+  --color-emerald-50: #052e1c;
+  --color-emerald-200: #065f46;
+  --color-emerald-600: #6ee7b7;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-amber-50: #3a2a05;
+  --color-amber-200: #78350f;
+  --color-amber-600: #fcd34d;
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-brand-50: #1e1b4b;
+  --color-brand-100: #312e81;
+  --color-brand-200: #3730a3;
+  --color-brand-300: #6366f1;
+  color: var(--color-gray-900);
+}
+/* superfícies (cartões, botões secundários, campos) */
+.terminal-dark .bg-white,
+.terminal-dark input,
+.terminal-dark select {
+  background-color: #111827;
+}
+/* texto índigo (os botões bg-brand-700 ficam como estão) */
+.terminal-dark .text-brand-700,
+.terminal-dark .text-brand-800 {
+  color: #c7d2fe;
+}
