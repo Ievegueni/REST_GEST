@@ -182,6 +182,7 @@ Marcar `[x]` ao concluir. Cada sprint termina com testes a passar e deploy em st
 - [x] Consumos nas vendas (sistema "Pulseiras"): receita sem IVA (taxa em Definições → Pulseiras), saída de stock pelas fichas, estorno na anulação
 - [x] Cobrança atómica (sem saldo negativo) e idempotente (`clientRef`); fecho de caixa soma carregamentos − reembolsos
 - [x] Ecrã `/pulseiras` (câmara com jsQR ou leitor USB/Bluetooth) e app Android `apps/pulseiras`
+- [x] Painel principal: quadro Pulseiras (carregado por meio de pagamento, consumido com/sem IVA, reembolsado, saldo por usar, artigos vendidos)
 - [x] App = terminal sem menu (`/terminal-pulseiras`): leitor NFC nativo + QR + artigos; pulseiras NFC registadas na primeira leitura
 - [ ] Testar com pulseiras NFC reais (tipo de chip, distância de leitura)
 - [ ] Confirmar com o contabilista a facturação (vendas fora do Winrest não emitem factura certificada)

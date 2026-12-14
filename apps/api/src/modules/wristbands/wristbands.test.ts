@@ -185,6 +185,24 @@ describe('pulseiras', () => {
     });
   });
 
+  it('quadro do painel: carregamentos por meio, consumos e artigos (com e sem IVA)', async () => {
+    const d = (await api('GET', `/api/wristbands/summary?from=${DAY}&to=${DAY}`)).json().data;
+    expect(d).toMatchObject({
+      topups: 8000,
+      charges: 3420,
+      chargesNet: 3000,
+      refunds: 1580,
+      outstanding: 3000,
+      activeWristbands: 1,
+    });
+    expect(d.topupsByMethod).toEqual([
+      { name: 'Numerário', amount: 5000 },
+      { name: 'TPA', amount: 3000 },
+    ]);
+    // 2 + 1 + 1 cobradas, 1 anulada
+    expect(d.items).toEqual([{ code: 'CERV', name: 'Cerveja', qty: 3, gross: 3420, net: 3000 }]);
+  });
+
   it('fecho de caixa: carregamentos − reembolsos por meio de pagamento', async () => {
     const s = (
       await api('POST', '/api/cash-sessions', {

@@ -29,6 +29,7 @@ import {
   topup,
   transfer,
   voidCharge,
+  wristbandSummary,
 } from './service';
 
 export async function wristbandRoutes(app: FastifyInstance) {
@@ -51,6 +52,12 @@ export async function wristbandRoutes(app: FastifyInstance) {
   app.get('/wristbands/txs', manage, async (req) => ({
     data: await listTxs(req.auth, txsQuery.parse(req.query)),
   }));
+  /** Quadro do painel principal (mesmos filtros: período e unidade). */
+  app.get(
+    '/wristbands/summary',
+    protect({ feature: 'wristbands', permission: 'reports.view' }),
+    async (req) => ({ data: await wristbandSummary(req.auth, txsQuery.parse(req.query)) }),
+  );
   app.post('/wristbands/batch', manage, async (req, reply) =>
     reply
       .status(201)

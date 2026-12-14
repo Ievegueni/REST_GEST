@@ -18,6 +18,7 @@ import { t, type TKey } from '../../i18n';
 import { formatDate, formatDateTime, formatMoney } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
 import { today } from '../hr/types';
+import { WristbandsPanel } from '../wristbands/WristbandsPanel';
 
 type Figures = {
   revenue: number;
@@ -298,6 +299,9 @@ export function DashboardPage() {
           />
         </Link>
       </div>
+
+      {/* pulseiras (extra): controlo à parte; as vendas já estão no total acima */}
+      <WristbandsPanel from={from} to={to} unitId={unitId} />
 
       {/* vendas diárias por unidade + semana */}
       <div className="grid gap-6 xl:grid-cols-3">

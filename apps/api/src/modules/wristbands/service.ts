@@ -495,3 +495,82 @@ export async function cashByMethod(auth: AuthContext, unitId: string, from: Date
   });
   return new Map(rows.map((r) => [r.paymentMethodId!, r._sum.amount ?? 0]));
 }
+
+/**
+ * Quadro do painel: carregado (por meio de pagamento), consumido, reembolsado, saldo por usar
+ * e artigos vendidos com pulseira. Os artigos vêm das linhas de venda (as mesmas que baixam o
+ * stock e dão a receita), já líquidas das anulações; `gross` = com IVA (o que o cliente pagou).
+ */
+export async function wristbandSummary(
+  auth: AuthContext,
+  f: { unitId?: string; from: string; to: string },
+) {
+  if (f.unitId) assertUnitAccess(auth, f.unitId);
+  const units = f.unitId ? [f.unitId] : auth.unitIds === 'all' ? undefined : auth.unitIds;
+  const unitWhere = units && { unitId: { in: units } };
+  const where = {
+    ...unitWhere,
+    createdAt: { gte: zonedMidnight(f.from), lt: zonedMidnight(addDays(f.to, 1)) },
+  };
+
+  const sums = await auth.db.wristbandTx.groupBy({ by: ['type'], where, _sum: { amount: true } });
+  const sum = (t: string) => sums.find((s) => s.type === t)?._sum.amount ?? 0;
+  const byMethod = await auth.db.wristbandTx.groupBy({
+    by: ['paymentMethodId'],
+    where: { ...where, type: 'TOPUP' },
+    _sum: { amount: true },
+  });
+  const methods = await auth.db.paymentMethod.findMany({
+    where: { id: { in: byMethod.map((m) => m.paymentMethodId!).filter(Boolean) } },
+    select: { id: true, name: true },
+  });
+  const methodName = new Map(methods.map((m) => [m.id, m.name]));
+  // ponytail: saldo por usar é de todas as pulseiras activas (a pulseira não pertence a uma unidade)
+  const outstanding = await auth.db.wristband.aggregate({
+    where: { status: 'ACTIVE' },
+    _sum: { balance: true },
+    _count: { _all: true },
+  });
+
+  const lineWhere = {
+    saleDate: { gte: new Date(f.from), lte: new Date(f.to) },
+    import: { status: 'CONFIRMED' as const, profile: { posName: WRISTBAND_POS }, ...unitWhere },
+  };
+  const lines = await auth.db.salesImportLine.groupBy({
+    by: ['posCode'],
+    where: lineWhere,
+    _sum: { qty: true, amount: true, grossAmount: true },
+  });
+  const labels = await auth.db.salesImportLine.findMany({
+    where: { ...lineWhere, posCode: { in: lines.map((l) => l.posCode) } },
+    distinct: ['posCode'],
+    select: { posCode: true, posLabel: true },
+  });
+  const label = new Map(labels.map((l) => [l.posCode, l.posLabel]));
+  const items = lines
+    .map((l) => ({
+      code: l.posCode,
+      name: label.get(l.posCode) ?? l.posCode,
+      qty: l._sum.qty?.toNumber() ?? 0,
+      gross: l._sum.grossAmount ?? 0,
+      net: l._sum.amount ?? 0,
+    }))
+    .filter((i) => i.qty !== 0 || i.gross !== 0)
+    .sort((a, b) => b.gross - a.gross);
+
+  return {
+    topups: sum('TOPUP'),
+    topupsByMethod: byMethod
+      .map((m) => ({
+        name: methodName.get(m.paymentMethodId!) ?? '—',
+        amount: m._sum.amount ?? 0,
+      }))
+      .sort((a, b) => b.amount - a.amount),
+    charges: -sum('CHARGE') - sum('VOID'),
+    chargesNet: items.reduce((s, i) => s + i.net, 0),
+    refunds: -sum('REFUND'),
+    outstanding: outstanding._sum.balance ?? 0,
+    activeWristbands: outstanding._count._all,
+    items,
+  };
+}
