@@ -37,7 +37,21 @@ if (!(await prisma.tenant.findFirst({ where: { name: 'Restaurante Demo' } }))) {
       ],
     });
   }
+  // terminal das pulseiras: utilizador do perfil Bar com PIN (entra no terminal sem escrever)
+  const bar = await db.role.findFirstOrThrow({ where: { name: 'Bar' } });
+  await db.user.create({
+    data: {
+      name: 'Bar Demo',
+      username: 'bar',
+      passwordHash: await argon2.hash(PASSWORD),
+      pinHash: await argon2.hash(process.env.SEED_TERMINAL_PIN ?? '1111'),
+      roleId: bar.id,
+      allUnits: true,
+    },
+  });
 }
 
-console.log('Seed ok. Tenant: admin@demo.local · Super Admin: admin@comunica.local');
+console.log(
+  'Seed ok. Tenant: admin@demo.local · terminal pulseiras: Bar Demo (PIN em SEED_TERMINAL_PIN) · Super Admin: admin@comunica.local',
+);
 await prisma.$disconnect();

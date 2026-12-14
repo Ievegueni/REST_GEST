@@ -10,6 +10,12 @@ const base = {
   allUnits: z.boolean().default(false),
   unitIds: z.array(z.string().min(1)).default([]),
   active: z.boolean().default(true),
+  /** PIN do terminal das pulseiras; '' = não mexer */
+  pin: z
+    .string()
+    .regex(/^(\d{4})?$/, 'PIN de 4 números')
+    .optional()
+    .transform((v) => v || undefined),
 };
 
 export const createUserSchema = z.object({

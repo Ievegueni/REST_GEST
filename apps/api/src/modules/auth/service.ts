@@ -5,6 +5,7 @@ import { sha256 } from '../../core/crypto';
 import { AppError } from '../../core/errors';
 import { prisma } from '../../core/prisma';
 import { audit } from '../../core/audit';
+import { effectiveFeatures } from '@restgest/shared';
 
 export const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000;
 const RESET_TTL_MS = 3600 * 1000;
@@ -30,6 +31,91 @@ export async function login(username: string, password: string, ip?: string) {
     action: 'auth.login',
     entity: 'User',
     entityId: user.id,
+    ip,
+  });
+  return { user, refreshToken: await createRefreshToken(user.id, user.tenantId) };
+}
+
+// ---------- Terminal das pulseiras: escolher o utilizador e PIN de 4 números
+
+const WRISTBAND_PERMS = ['wristbands.charge', 'wristbands.manage'];
+const PIN_MAX_FAILURES = 5;
+const PIN_LOCK_MS = 5 * 60_000;
+
+/** Unidade ligada a este terminal (chave gerada no RestoGest, Definições → Pulseiras). */
+async function terminalUnit(key: string) {
+  const unit = key
+    ? await prisma.unit.findUnique({
+        where: { wristbandKeyHash: sha256(key) },
+        include: { tenant: true },
+      })
+    : null;
+  if (!unit?.active || unit.tenant.status !== 'ACTIVE')
+    throw new AppError('UNAUTHORIZED', 'Terminal não ligado');
+  const features = effectiveFeatures(unit.tenant.plan, unit.tenant.featureOverrides as never);
+  if (!features.has('wristbands'))
+    throw new AppError('FEATURE_NOT_IN_PLAN', 'Funcionalidade não incluída no plano');
+  return unit;
+}
+
+/** Utilizadores com PIN e acesso às pulseiras nesta unidade (botões do ecrã de entrada). */
+const terminalUserWhere = (unit: { id: string; tenantId: string }) => ({
+  tenantId: unit.tenantId,
+  active: true,
+  pinHash: { not: null },
+  role: { permissions: { some: { code: { in: WRISTBAND_PERMS } } } },
+  OR: [{ allUnits: true }, { userUnits: { some: { unitId: unit.id } } }],
+});
+
+export async function terminalUsers(key: string) {
+  const unit = await terminalUnit(key);
+  const users = await prisma.user.findMany({
+    where: terminalUserWhere(unit),
+    select: { id: true, name: true },
+    orderBy: { name: 'asc' },
+  });
+  return { unit: { id: unit.id, name: unit.name }, users };
+}
+
+/** Entrada por PIN; 5 erros seguidos bloqueiam o PIN desse utilizador 5 minutos. */
+export async function pinLogin(key: string, userId: string, pin: string, ip?: string) {
+  const unit = await terminalUnit(key);
+  const user = await prisma.user.findFirst({ where: { id: userId, ...terminalUserWhere(unit) } });
+  if (!user) throw new AppError('UNAUTHORIZED', 'Utilizador sem acesso a este terminal');
+  if (user.pinLockedUntil && user.pinLockedUntil > new Date()) {
+    const min = Math.ceil((user.pinLockedUntil.getTime() - Date.now()) / 60_000);
+    throw new AppError('FORBIDDEN', `PIN bloqueado. Tente daqui a ${min} min.`);
+  }
+  if (!(await argon2.verify(user.pinHash!, pin))) {
+    const failures = user.pinFailures + 1;
+    const lock = failures >= PIN_MAX_FAILURES;
+    await prisma.user.update({
+      where: { id: user.id },
+      data: lock
+        ? { pinFailures: 0, pinLockedUntil: new Date(Date.now() + PIN_LOCK_MS) }
+        : { pinFailures: failures },
+    });
+    await audit({
+      tenantId: user.tenantId,
+      userId: user.id,
+      action: lock ? 'auth.pin_locked' : 'auth.pin_failed',
+      entity: 'User',
+      entityId: user.id,
+      ip,
+    });
+    throw new AppError('UNAUTHORIZED', 'PIN errado');
+  }
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { pinFailures: 0, pinLockedUntil: null, lastLoginAt: new Date() },
+  });
+  await audit({
+    tenantId: user.tenantId,
+    userId: user.id,
+    action: 'auth.pin_login',
+    entity: 'User',
+    entityId: user.id,
+    after: { unitId: unit.id },
     ip,
   });
   return { user, refreshToken: await createRefreshToken(user.id, user.tenantId) };

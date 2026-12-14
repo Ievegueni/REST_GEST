@@ -20,6 +20,8 @@ type SessionState = {
   unitId: string;
   setUnitId: (id: string) => void;
   login: (username: string, password: string) => Promise<void>;
+  /** sessão a partir de um access token já obtido (ex.: PIN no terminal das pulseiras) */
+  loginWithToken: (accessToken: string) => Promise<void>;
   logout: () => Promise<void>;
   startImpersonation: (accessToken: string) => Promise<void>;
   endImpersonation: () => void;
@@ -57,6 +59,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const { accessToken } = await api<{ accessToken: string }>('/auth/login', {
         body: { username, password },
       });
+      setAccessToken(accessToken);
+      await load();
+    },
+    loginWithToken: async (accessToken) => {
       setAccessToken(accessToken);
       await load();
     },

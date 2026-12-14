@@ -18,6 +18,7 @@ const raw = (path: string, init: RequestInit = {}) =>
     headers: {
       ...(typeof init.body === 'string' ? { 'content-type': 'application/json' } : {}),
       ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      ...(init.headers as Record<string, string> | undefined),
     },
   });
 
@@ -54,11 +55,12 @@ async function fail(res: Response): Promise<never> {
 
 export async function api<T>(
   path: string,
-  opts: { method?: string; body?: unknown } = {},
+  opts: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<T> {
   const res = await send(path, {
     method: opts.method ?? (opts.body ? 'POST' : 'GET'),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
+    headers: opts.headers,
   });
   if (!res.ok) return fail(res);
   return (await res.json()).data as T;

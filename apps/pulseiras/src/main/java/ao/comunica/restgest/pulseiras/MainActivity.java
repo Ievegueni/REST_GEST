@@ -100,6 +100,9 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     protected void onPause() {
         super.onPause();
         if (nfc != null) nfc.disableReaderMode(this);
+        // a sessão roda o cookie a cada renovação: grava-o já, senão se o Android fechar a app
+        // em segundo plano reabre com o cookie antigo (já revogado) e a sessão cai
+        CookieManager.getInstance().flush();
     }
 
     /** Pulseira NFC encostada: o número do chip (hex) é o código da pulseira. */

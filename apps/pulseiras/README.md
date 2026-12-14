@@ -16,9 +16,19 @@ Precisa do Android SDK (Android Studio) e JDK 17+. `local.properties` com `sdk.d
 ## Instalar no telemóvel
 1. Por cabo: `adb install -r restgest-pulseiras-debug.apk` (depuração USB ligada nas opções de programador).
    Ou copiar a APK para o telemóvel e abri-la (permitir "instalar apps desconhecidas").
-2. Abrir **Pulseiras**, escrever o servidor (ex.: `https://<domínio>`) e entrar
-   com um utilizador do perfil **Bar** (só cobra) ou **Caixa** (activa, carrega, reembolsa).
-3. Autorizar a câmara ("Enquanto uso a app").
+2. Abrir **Pulseiras** e escrever o servidor (ex.: `https://<domínio>`).
+3. **Ligar o terminal à unidade** (uma vez): no painel de gestão, Definições → Pulseiras → Terminais →
+   "Gerar chave" na unidade; escrever a chave (`XXXX-XXXX-XXXX`) no terminal. Gerar outra chave desliga
+   os terminais dessa unidade.
+4. Autorizar a câmara ("Enquanto uso a app").
+
+## Entrar
+- O terminal mostra um botão por utilizador com **PIN** e acesso às pulseiras nessa unidade
+  (perfil **Bar** só cobra; **Caixa**/Gerente também activa, carrega e reembolsa).
+- O PIN (4 números) define-se em Definições → Utilizadores. 5 PINs errados seguidos bloqueiam esse
+  utilizador 5 minutos.
+- A sessão **não termina por inactividade**: fica até alguém carregar em "Trocar utilizador"
+  (renova-se sozinha durante 30 dias de uso; a app grava a sessão quando vai para segundo plano).
 
 O endereço tem de ser **https** (a câmara no browser só funciona em https ou localhost).
 Voltar: mudar o servidor ou sair.

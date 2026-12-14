@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { authenticate } from '../../core/auth';
 import { env } from '../../core/env';
 import * as service from './service';
-import { forgotSchema, loginSchema, resetSchema } from './schemas';
+import { forgotSchema, loginSchema, pinLoginSchema, resetSchema } from './schemas';
 
 const COOKIE = 'rt';
 const cookieOpts = {
@@ -34,6 +34,18 @@ export async function authRoutes(app: FastifyInstance) {
   app.post('/auth/login', strict, async (req, reply) => {
     const { username, password } = loginSchema.parse(req.body);
     const { user, refreshToken } = await service.login(username, password, req.ip);
+    return sendTokens(reply, user, refreshToken);
+  });
+
+  // terminal das pulseiras: a chave do terminal (header) identifica a unidade
+  const terminalKey = (req: { headers: Record<string, unknown> }) =>
+    typeof req.headers['x-terminal-key'] === 'string' ? req.headers['x-terminal-key'] : '';
+  app.get('/auth/terminal-users', strict, async (req) => ({
+    data: await service.terminalUsers(terminalKey(req)),
+  }));
+  app.post('/auth/pin-login', strict, async (req, reply) => {
+    const { userId, pin } = pinLoginSchema.parse(req.body);
+    const { user, refreshToken } = await service.pinLogin(terminalKey(req), userId, pin, req.ip);
     return sendTokens(reply, user, refreshToken);
   });
 

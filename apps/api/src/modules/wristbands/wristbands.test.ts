@@ -227,6 +227,37 @@ describe('pulseiras', () => {
     expect((await post(`/${uid}/register`, {})).statusCode).toBe(409);
   });
 
+  it('terminal: chave da unidade, lista quem tem PIN, PIN errado bloqueia ao 5º', async () => {
+    const term = (method: 'GET' | 'POST', url: string, key: string, payload?: object) =>
+      app.inject({ method, url: `/api/auth${url}`, headers: { 'x-terminal-key': key }, payload });
+    expect((await term('GET', '/terminal-users', 'nada')).statusCode).toBe(401);
+    const key = (await api('POST', `/api/units/${T.unit.id}/wristband-key`)).json().data.key;
+    expect(key).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    // sem PIN não aparece
+    expect((await term('GET', '/terminal-users', key)).json().data.users).toEqual([]);
+    const u = await api('PATCH', `/api/users/${T.user.id}`, { pin: '1234', allUnits: true });
+    expect(u.json().data).toMatchObject({ hasPin: true });
+    expect(u.json().data.pinHash).toBeUndefined();
+    const list = (await term('GET', '/terminal-users', key)).json().data;
+    expect(list).toEqual({
+      unit: { id: T.unit.id, name: T.unit.name },
+      users: [{ id: T.user.id, name: T.user.name }],
+    });
+    const pin = (p: string) => term('POST', '/pin-login', key, { userId: T.user.id, pin: p });
+    expect((await pin('12a4')).statusCode).toBe(400);
+    for (let i = 0; i < 5; i++) expect((await pin('0000')).statusCode).toBe(401);
+    expect((await pin('1234')).statusCode).toBe(403); // bloqueado
+    await prisma.user.update({ where: { id: T.user.id }, data: { pinLockedUntil: null } });
+    const ok = await pin('1234');
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().data.accessToken).toBeTruthy();
+    expect(ok.headers['set-cookie']).toBeTruthy();
+    // outra unidade/tenant: a chave de T não serve para o utilizador de O
+    expect(
+      (await term('POST', '/pin-login', key, { userId: O.user.id, pin: '1234' })).statusCode,
+    ).toBe(401);
+  });
+
   it('isolamento: outro tenant não vê nem cobra as pulseiras', async () => {
     const [, b] = codes as [string, string];
     expect((await other('GET', `/api/wristbands/${b}`)).statusCode).toBe(404);

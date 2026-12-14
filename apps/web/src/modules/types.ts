@@ -28,6 +28,8 @@ export type User = {
   roleId: string;
   role: { name: string };
   unitIds: string[];
+  /** tem PIN do terminal das pulseiras */
+  hasPin: boolean;
 };
 export type ProductRow = {
   id: string;

@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
+import { audit } from '../../core/audit';
 import { protect } from '../../core/auth';
+import { sha256 } from '../../core/crypto';
 import { idParam } from '../../core/schemas';
 import { pdfHeader, renderPdf } from '../reports/export';
 import { prisma } from '../../core/prisma';
@@ -25,6 +27,7 @@ import {
   getWristband,
   listTxs,
   listWristbands,
+  newCode,
   refund,
   topup,
   transfer,
@@ -35,6 +38,7 @@ import {
 export async function wristbandRoutes(app: FastifyInstance) {
   const charging = protect({ feature: 'wristbands', permission: 'wristbands.charge' });
   const manage = protect({ feature: 'wristbands', permission: 'wristbands.manage' });
+  const settings = protect({ feature: 'wristbands', permission: 'settings.manage' });
   const code = (p: unknown) => codeParam.parse(p).code;
 
   /** Artigos à venda: fichas activas com preço. */
@@ -58,6 +62,25 @@ export async function wristbandRoutes(app: FastifyInstance) {
     protect({ feature: 'wristbands', permission: 'reports.view' }),
     async (req) => ({ data: await wristbandSummary(req.auth, txsQuery.parse(req.query)) }),
   );
+  /**
+   * Chave dos terminais das pulseiras de uma unidade (mostrada uma vez; gerar outra desliga os
+   * terminais antigos). Os terminais listam os utilizadores com PIN e pedem o PIN.
+   */
+  app.post('/units/:id/wristband-key', settings, async (req) => {
+    const { id } = idParam.parse(req.params);
+    await req.auth.db.unit.findUniqueOrThrow({ where: { id } });
+    const key = Array.from({ length: 3 }, () => newCode().slice(0, 4)).join('-');
+    await req.auth.db.unit.update({ where: { id }, data: { wristbandKeyHash: sha256(key) } });
+    await audit({
+      tenantId: req.auth.tenantId,
+      userId: req.auth.userId,
+      action: 'wristband.terminal_key',
+      entity: 'Unit',
+      entityId: id,
+      ip: req.ip,
+    });
+    return { data: { key } };
+  });
   app.post('/wristbands/batch', manage, async (req, reply) =>
     reply
       .status(201)

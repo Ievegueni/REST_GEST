@@ -237,6 +237,8 @@ export const ptAO = {
   'users.units': 'Unidades com acesso',
   'users.password': 'Senha',
   'users.passwordEdit': 'Nova senha (vazio = manter)',
+  'users.pin': 'PIN do terminal das pulseiras (4 números)',
+  'users.pinEdit': 'Novo PIN do terminal (4 números; vazio = manter)',
   'users.lastLogin': 'Último acesso',
   'users.all': 'Todas',
 
@@ -1058,9 +1060,23 @@ export const ptAO = {
   'wb.register': 'Pulseira nova ({code}): registar',
   'wb.logout': 'Sair',
   'wb.noAccess': 'Este utilizador não tem acesso às pulseiras.',
-  'wb.username': 'Utilizador',
-  'wb.password': 'Senha',
-  'wb.login': 'Entrar',
+  'wb.term.pairTitle': 'Ligar terminal',
+  'wb.term.pairHint':
+    'Escreva a chave do terminal desta unidade (gestão → Definições → Pulseiras). Só é pedida uma vez.',
+  'wb.term.pair': 'Ligar',
+  'wb.term.whoAreYou': 'Quem está a usar o terminal?',
+  'wb.term.noUsers':
+    'Nenhum utilizador com PIN. Defina o PIN em Definições → Utilizadores (perfil Bar ou Caixa).',
+  'wb.term.refresh': 'Actualizar lista',
+  'wb.term.back': 'Voltar',
+  'wb.term.enterPin': 'Introduza o PIN',
+  'wb.term.erase': 'Apagar',
+  'wb.term.switchUser': 'Trocar utilizador',
+  'wb.terminals': 'Terminais (app Pulseiras)',
+  'wb.terminalsHint':
+    'Gere a chave e escreva-a no terminal (uma vez). Gerar outra desliga os terminais dessa unidade. Cada utilizador entra com o PIN definido em Utilizadores.',
+  'wb.terminalKey': 'Gerar chave',
+  'wb.terminalKeyShown': 'Chave do terminal (só é mostrada agora):',
   'wb.vatPct': 'IVA incluído nos preços (%)',
   'wb.vatHint':
     'Os consumos com pulseira usam o preço de venda das fichas técnicas. A receita entra sem IVA: indique a taxa incluída nesse preço (vazio = preços sem IVA).',

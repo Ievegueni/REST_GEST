@@ -210,15 +210,15 @@ export function ChargeTab({ unitId }: { unitId: string }) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {shown.map((m) => (
               <button
                 key={m.id}
                 onClick={() => add(m.id, 1)}
-                className={`${cardCls} relative p-3 text-left transition hover:border-brand-400 active:bg-brand-50`}
+                className={`${cardCls} relative min-h-24 p-4 text-left transition hover:border-brand-400 active:bg-brand-50`}
               >
-                <div className="line-clamp-2 text-sm font-medium">{m.name}</div>
-                <div className="mt-1 text-sm text-gray-500 tabular-nums">
+                <div className="line-clamp-2 pr-6 text-base font-medium">{m.name}</div>
+                <div className="mt-1 text-base text-gray-500 tabular-nums">
                   {formatMoney(m.salePrice)}
                 </div>
                 {cart[m.id] && (
@@ -233,14 +233,22 @@ export function ChargeTab({ unitId }: { unitId: string }) {
             {lines.length === 0 && <p className="text-sm text-gray-500">{t('wb.cartEmpty')}</p>}
             <div className="max-h-40 space-y-2 overflow-y-auto">
               {lines.map(({ item, qty }) => (
-                <div key={item.id} className="flex items-center gap-2 text-sm">
+                <div key={item.id} className="flex items-center gap-2 text-base">
                   <span className="flex-1 truncate">{item.name}</span>
-                  <button className={secondaryCls} aria-label="-1" onClick={() => add(item.id, -1)}>
-                    <Minus className="size-4" />
+                  <button
+                    className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-gray-300 bg-white active:bg-brand-50"
+                    aria-label="-1"
+                    onClick={() => add(item.id, -1)}
+                  >
+                    <Minus className="size-6" />
                   </button>
-                  <span className="w-6 text-center tabular-nums">{qty}</span>
-                  <button className={secondaryCls} aria-label="+1" onClick={() => add(item.id, 1)}>
-                    <Plus className="size-4" />
+                  <span className="w-8 text-center text-lg font-semibold tabular-nums">{qty}</span>
+                  <button
+                    className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-gray-300 bg-white active:bg-brand-50"
+                    aria-label="+1"
+                    onClick={() => add(item.id, 1)}
+                  >
+                    <Plus className="size-6" />
                   </button>
                   <span className="w-24 text-right tabular-nums">
                     {formatMoney(item.salePrice * qty)}

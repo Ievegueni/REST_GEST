@@ -5,7 +5,7 @@ import { idParam } from '../../core/schemas';
 import { locationSchema, unitSchema } from './schemas';
 
 /** hash da chave do agente POS nunca sai nas respostas */
-const omit = { posAgentKeyHash: true } as const;
+const omit = { posAgentKeyHash: true, wristbandKeyHash: true } as const;
 
 export async function unitRoutes(app: FastifyInstance) {
   const manage = protect({ permission: 'units.manage' });

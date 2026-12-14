@@ -16,12 +16,19 @@ const select = {
   allUnits: true,
   lastLoginAt: true,
   roleId: true,
+  pinHash: true,
   role: { select: { name: true } },
   userUnits: { select: { unitId: true } },
 } as const;
 
-const shape = <T extends { userUnits: { unitId: string }[] }>({ userUnits, ...u }: T) => ({
+/** Nunca devolve o hash do PIN: só se existe. */
+const shape = <T extends { userUnits: { unitId: string }[]; pinHash: string | null }>({
+  userUnits,
+  pinHash,
+  ...u
+}: T) => ({
   ...u,
+  hasPin: !!pinHash,
   unitIds: userUnits.map((x) => x.unitId),
 });
 
@@ -36,10 +43,11 @@ export async function create(
   ip?: string,
 ) {
   if (input.active) await assertWithinLimit(auth.tenantId, 'users');
-  const { password, unitIds, ...data } = input;
+  const { password, unitIds, pin, ...data } = input;
   const passwordHash = await argon2.hash(password);
+  const pinHash = pin ? await argon2.hash(pin) : null;
   const user = await auth.db.$transaction(async (tx) => {
-    const u = await tx.user.create({ data: { ...data, passwordHash } });
+    const u = await tx.user.create({ data: { ...data, passwordHash, pinHash } });
     if (!data.allUnits && unitIds.length) {
       await tx.userUnit.createMany({ data: unitIds.map((unitId) => ({ userId: u.id, unitId })) });
     }
@@ -76,12 +84,17 @@ export async function update(
   }
   if (input.active && !before.active) await assertWithinLimit(auth.tenantId, 'users');
 
-  const { password, unitIds, ...data } = input;
+  const { password, unitIds, pin, ...data } = input;
   const passwordHash = password ? await argon2.hash(password) : undefined;
+  const pinHash = pin ? await argon2.hash(pin) : undefined;
   const user = await auth.db.$transaction(async (tx) => {
     await tx.user.update({
       where: { id },
-      data: { ...data, ...(passwordHash && { passwordHash }) },
+      data: {
+        ...data,
+        ...(passwordHash && { passwordHash }),
+        ...(pinHash && { pinHash, pinFailures: 0, pinLockedUntil: null }),
+      },
     });
     if (unitIds) {
       await tx.userUnit.deleteMany({ where: { userId: id } });
@@ -105,7 +118,11 @@ export async function update(
     entity: 'User',
     entityId: id,
     before: JSON.parse(JSON.stringify(before)),
-    after: { ...JSON.parse(JSON.stringify(after)), ...(password && { passwordChanged: true }) },
+    after: {
+      ...JSON.parse(JSON.stringify(after)),
+      ...(password && { passwordChanged: true }),
+      ...(pin && { pinChanged: true }),
+    },
     ip,
   });
   return after;

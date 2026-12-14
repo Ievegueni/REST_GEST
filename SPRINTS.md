@@ -184,6 +184,7 @@ Marcar `[x]` ao concluir. Cada sprint termina com testes a passar e deploy em st
 - [x] Ecrã `/pulseiras` (câmara com jsQR ou leitor USB/Bluetooth) e app Android `apps/pulseiras`
 - [x] Painel principal: quadro Pulseiras (carregado por meio de pagamento, consumido com/sem IVA, reembolsado, saldo por usar, artigos vendidos)
 - [x] App = terminal sem menu (`/terminal-pulseiras`): leitor NFC nativo + QR + artigos; pulseiras NFC registadas na primeira leitura
+- [x] Terminal: chave por unidade, escolher utilizador + PIN de 4 números (teclado no ecrã), sessão sem fim por inactividade, botões grandes
 - [ ] Testar com pulseiras NFC reais (tipo de chip, distância de leitura)
 - [ ] Confirmar com o contabilista a facturação (vendas fora do Winrest não emitem factura certificada)
 - [ ] Pedidos de comida com pulseira no ecrã de cozinha

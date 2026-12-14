@@ -141,19 +141,21 @@ model Tenant {
 }
 
 model Unit {
-  id              String   @id @default(cuid())
-  tenantId        String   @default(dbgenerated("current_setting('app.tenant_id')"))
-  name            String
-  address         String?
-  active          Boolean  @default(true)
+  id               String   @id @default(cuid())
+  tenantId         String   @default(dbgenerated("current_setting('app.tenant_id')"))
+  name             String
+  address          String?
+  active           Boolean  @default(true)
   /// SHA-256 da chave do agente POS local (sincroniza mesas abertas); a chave só é mostrada ao gerar
-  posAgentKeyHash String?  @unique
+  posAgentKeyHash  String?  @unique
   /// quem gerou a chave: as operações do agente (movimentos de stock) ficam em seu nome
-  posAgentUserId  String?
+  posAgentUserId   String?
   /// última venda do POS recebida pelo agente (marca do POS, opaca)
-  posSalesCursor  String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  posSalesCursor   String?
+  /// SHA-256 da chave dos terminais das pulseiras desta unidade (lista os utilizadores e aceita o PIN)
+  wristbandKeyHash String?  @unique
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   tenant          Tenant                   @relation(fields: [tenantId], references: [id])
   locations       StockLocation[]
@@ -1593,21 +1595,26 @@ model PayablePayment {
 // ---------- Utilizadores e permissões ----------
 
 model User {
-  id           String    @id @default(cuid())
-  tenantId     String    @default(dbgenerated("current_setting('app.tenant_id')"))
+  id             String    @id @default(cuid())
+  tenantId       String    @default(dbgenerated("current_setting('app.tenant_id')"))
   /// login (minúsculas, único em todo o sistema)
-  username     String?   @unique
-  email        String?   @unique
-  name         String
-  phone        String?
-  passwordHash String
-  roleId       String
+  username       String?   @unique
+  email          String?   @unique
+  name           String
+  phone          String?
+  passwordHash   String
+  roleId         String
   /// true = acesso a todas as unidades do tenant (dispensa UserUnit)
-  allUnits     Boolean   @default(false)
-  active       Boolean   @default(true)
-  lastLoginAt  DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  allUnits       Boolean   @default(false)
+  active         Boolean   @default(true)
+  lastLoginAt    DateTime?
+  /// PIN de 4 números para entrar no terminal das pulseiras (argon2); null = sem acesso ao terminal
+  pinHash        String?
+  /// tentativas de PIN erradas seguidas; 5 bloqueiam o PIN uns minutos
+  pinFailures    Int       @default(0)
+  pinLockedUntil DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id])
   role           Role            @relation(fields: [tenantId, roleId], references: [tenantId, id])

@@ -40,12 +40,18 @@ export function UsersPage() {
       type: 'password',
       required: isNew,
     },
+    {
+      key: 'pin',
+      label: isNew || !(editing as User | null)?.hasPin ? t('users.pin') : t('users.pinEdit'),
+      type: 'password',
+    },
     { key: 'active', label: t('common.active'), type: 'checkbox' },
   ];
 
   const save = async (v: Values) => {
     const body: Values = { ...v, unitIds: v.allUnits ? [] : v.unitIds };
     if (!isNew && !body.password) delete body.password;
+    if (!body.pin) delete body.pin;
     await (isNew
       ? api('/users', { body })
       : api(`/users/${(editing as User).id}`, { method: 'PATCH', body }));

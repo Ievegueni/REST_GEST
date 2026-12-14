@@ -21,6 +21,7 @@ function renderAt(path: string, plan: Plan | null) {
     unitId: '',
     setUnitId: () => {},
     login: async () => {},
+    loginWithToken: async () => {},
     logout: async () => {},
     startImpersonation: async () => {},
     endImpersonation: () => {},
