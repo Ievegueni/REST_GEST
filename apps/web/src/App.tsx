@@ -79,6 +79,8 @@ import { ReceptionPage } from './modules/reservations/ReceptionPage';
 import { TablesPage } from './modules/reservations/TablesPage';
 import { KitchenPage } from './modules/kitchen/KitchenPage';
 import { KitchenSettingsPage } from './modules/kitchen/KitchenSettingsPage';
+import { WristbandsPage } from './modules/wristbands/WristbandsPage';
+import { WristbandSettingsPage } from './modules/wristbands/WristbandSettingsPage';
 
 const gate = (feature: Feature, el: ReactNode) => <FeatureGate feature={feature}>{el}</FeatureGate>;
 
@@ -165,6 +167,7 @@ export function App() {
         <Route path="/salarios/:id" element={gate('payroll', <RunPage />)} />
         <Route path="/alertas" element={gate('alerts_sms', <AlertsPage />)} />
         <Route path="/recepcao" element={gate('reservations', <ReceptionPage />)} />
+        <Route path="/pulseiras" element={gate('wristbands', <WristbandsPage />)} />
         <Route path="/definicoes" element={<SettingsLayout />}>
           <Route index element={<Navigate to="plano" replace />} />
           <Route path="plano" element={<PlanPage />} />
@@ -177,6 +180,7 @@ export function App() {
           <Route path="caixa" element={gate('cash_closing', <CashSettingsPage />)} />
           <Route path="mesas" element={gate('reservations', <TablesPage />)} />
           <Route path="cozinha" element={gate('kitchen_display', <KitchenSettingsPage />)} />
+          <Route path="pulseiras" element={gate('wristbands', <WristbandSettingsPage />)} />
         </Route>
       </Route>
     </Routes>

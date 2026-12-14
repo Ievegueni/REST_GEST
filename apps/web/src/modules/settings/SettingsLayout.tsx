@@ -16,6 +16,7 @@ export function SettingsLayout() {
   const tablesManage = useCan('reservations.manage');
   const tables = tablesFeature && tablesManage;
   const kitchen = useFeature('kitchen_display');
+  const wristbands = useFeature('wristbands');
   return (
     <>
       <h1 className="mb-4 text-2xl font-semibold tracking-tight">{t('nav.settings')}</h1>
@@ -31,6 +32,7 @@ export function SettingsLayout() {
           ...(cash ? [{ to: '/definicoes/caixa', label: t('cash.settings') }] : []),
           ...(tables ? [{ to: '/definicoes/mesas', label: t('res.tables') }] : []),
           ...(kitchen ? [{ to: '/definicoes/cozinha', label: t('kds.settings') }] : []),
+          ...(wristbands ? [{ to: '/definicoes/pulseiras', label: t('wb.settings') }] : []),
         ]}
       />
       <Outlet />

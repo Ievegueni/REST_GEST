@@ -1,0 +1,736 @@
+import { useCallback, useState, type ReactNode } from 'react';
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Minus,
+  Plus,
+  QrCode,
+  ShoppingBag,
+  Wallet,
+} from 'lucide-react';
+import { ConfirmButton } from '../../components/ConfirmButton';
+import {
+  Badge,
+  buttonCls,
+  cardCls,
+  ErrorBox,
+  inputBase,
+  inputCls,
+  PageHeader,
+  secondaryCls,
+  StatCard,
+  tableCls,
+  tdCls,
+  thCls,
+} from '../../components/ui';
+import { useCan } from '../../features/session';
+import { t, type TKey } from '../../i18n';
+import { api, apiDownload } from '../../lib/api';
+import { formatDateTime, formatMoney } from '../../lib/format';
+import { useApi } from '../../lib/useApi';
+import { today } from '../hr/types';
+import { UnitSelect, useUnitChoice } from '../hr/UnitSelect';
+import { Scanner } from './Scanner';
+
+type Status = 'FREE' | 'ACTIVE' | 'BLOCKED';
+type TxType = 'TOPUP' | 'CHARGE' | 'VOID' | 'REFUND' | 'TRANSFER';
+type Tx = {
+  id: string;
+  type: TxType;
+  amount: number;
+  createdAt: string;
+  voidedById: string | null;
+  holderName: string | null;
+  items: { name: string; qty: number }[] | null;
+};
+type Wristband = {
+  id: string;
+  code: string;
+  status: Status;
+  holderName: string | null;
+  phone: string | null;
+  balance: number;
+  updatedAt: string;
+  txs: Tx[];
+};
+type MenuItem = { id: string; code: string; name: string; salePrice: number };
+type PaymentMethod = { id: string; name: string; active: boolean };
+
+const statusTone = { FREE: 'gray', ACTIVE: 'emerald', BLOCKED: 'red' } as const;
+/** id da cobrança: o mesmo enquanto não for aceite, para repetir sem cobrar duas vezes */
+const newRef = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+type Tab = 'charge' | 'desk' | 'bands' | 'txs';
+
+/** Pulseiras (telemóvel/tablet): cobrar no bar, caixa (activar/carregar/reembolsar), lista e movimentos. */
+export function WristbandsPage() {
+  const canCharge = useCan('wristbands.charge');
+  const canManage = useCan('wristbands.manage');
+  const tabs = [
+    ...(canCharge ? (['charge'] as const) : []),
+    ...(canManage ? (['desk', 'bands', 'txs'] as const) : []),
+  ];
+  const [tab, setTab] = useState<Tab>(tabs[0] ?? 'charge');
+  const [unitId, setUnitId] = useState('');
+  const { units, unit } = useUnitChoice(unitId);
+
+  return (
+    <div className="max-w-4xl">
+      <PageHeader title={t('nav.wristbands')} subtitle={t('wb.subtitle')}>
+        {units.length > 1 && <UnitSelect value={unit} units={units} onChange={setUnitId} />}
+      </PageHeader>
+      {tabs.length > 1 && (
+        <div className="mb-5 flex flex-wrap gap-1 rounded-lg border border-gray-200 bg-white p-0.5 shadow-xs">
+          {tabs.map((x) => (
+            <button
+              key={x}
+              onClick={() => setTab(x)}
+              className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${
+                tab === x ? 'bg-brand-600 text-white' : 'text-gray-600 hover:bg-gray-100'
+              }`}
+            >
+              {t(`wb.tab.${x}` as TKey)}
+            </button>
+          ))}
+        </div>
+      )}
+      {unit && tab === 'charge' && <ChargeTab unitId={unit} />}
+      {unit && tab === 'desk' && <DeskTab unitId={unit} />}
+      {tab === 'bands' && <BandsTab />}
+      {tab === 'txs' && <TxsTab unitId={unit} />}
+    </div>
+  );
+}
+
+/** Lê uma pulseira e guarda-a; `reset` volta ao leitor. */
+function useBand() {
+  const [band, setBand] = useState<Wristband | null>(null);
+  const [error, setError] = useState('');
+  const onCode = useCallback(async (code: string) => {
+    setError('');
+    try {
+      setBand(await api<Wristband>(`/wristbands/${code}`));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+  const reset = () => {
+    setBand(null);
+    setError('');
+  };
+  return { band, setBand, error, setError, onCode, reset };
+}
+
+function BandCard({ band, onReset }: { band: Wristband; onReset: () => void }) {
+  return (
+    <div className={`${cardCls} flex flex-wrap items-center gap-4 p-4`}>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-sm text-gray-500">{band.code}</span>
+          <Badge tone={statusTone[band.status]}>{t(`wb.status.${band.status}` as TKey)}</Badge>
+        </div>
+        <div className="truncate text-lg font-semibold">{band.holderName ?? t('wb.noHolder')}</div>
+        {band.phone && <div className="text-sm text-gray-500">{band.phone}</div>}
+      </div>
+      <div className="text-right">
+        <div className="text-sm text-gray-500">{t('wb.balance')}</div>
+        <div className="text-2xl font-semibold tabular-nums">{formatMoney(band.balance)}</div>
+      </div>
+      <button className={secondaryCls} onClick={onReset}>
+        {t('wb.another')}
+      </button>
+    </div>
+  );
+}
+
+// ---------- Cobrar (bar / restaurante)
+
+function ChargeTab({ unitId }: { unitId: string }) {
+  const { band, setBand, error, setError, onCode, reset } = useBand();
+  const { data: menu } = useApi<MenuItem[]>('/wristbands/menu');
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [ref, setRef] = useState(newRef);
+  const [search, setSearch] = useState('');
+  const [done, setDone] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const add = (id: string, n: number) =>
+    setCart((c) => {
+      const q = (c[id] ?? 0) + n;
+      const { [id]: _, ...rest } = c;
+      return q > 0 ? { ...rest, [id]: q } : rest;
+    });
+  const byId = new Map((menu ?? []).map((m) => [m.id, m]));
+  const lines = Object.entries(cart).map(([id, qty]) => ({ item: byId.get(id)!, qty }));
+  const total = lines.reduce((s, l) => s + l.item.salePrice * l.qty, 0);
+  const next = () => {
+    reset();
+    setCart({});
+    setDone('');
+    setRef(newRef());
+  };
+
+  if (!band)
+    return (
+      <>
+        <ErrorBox>{error}</ErrorBox>
+        <Scanner onCode={onCode} />
+      </>
+    );
+
+  const q = search.trim().toLowerCase();
+  const shown = (menu ?? []).filter(
+    (m) => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q),
+  );
+
+  return (
+    <div className="space-y-4">
+      <BandCard band={band} onReset={next} />
+      {band.status === 'FREE' && <ErrorBox>{t('wb.notActive')}</ErrorBox>}
+      {band.status === 'BLOCKED' && <ErrorBox>{t('wb.blocked')}</ErrorBox>}
+      {done && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50 p-4 text-emerald-800">
+          <span className="font-medium">{done}</span>
+          <button className={buttonCls} onClick={next}>
+            {t('wb.next')}
+          </button>
+        </div>
+      )}
+      {band.status === 'ACTIVE' && !done && (
+        <>
+          {/* artigos primeiro e cesto fixo em baixo: o cesto a crescer não desloca os artigos (toques errados) */}
+          <input
+            className={inputCls}
+            placeholder={t('common.search')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {shown.map((m) => (
+              <button
+                key={m.id}
+                onClick={() => add(m.id, 1)}
+                className={`${cardCls} relative p-3 text-left transition hover:border-brand-400 active:bg-brand-50`}
+              >
+                <div className="line-clamp-2 text-sm font-medium">{m.name}</div>
+                <div className="mt-1 text-sm text-gray-500 tabular-nums">
+                  {formatMoney(m.salePrice)}
+                </div>
+                {cart[m.id] && (
+                  <span className="absolute top-2 right-2 rounded-full bg-brand-600 px-2 text-xs font-semibold text-white">
+                    {cart[m.id]}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className={`${cardCls} sticky bottom-0 z-10 space-y-2 p-4 shadow-lg`}>
+            {lines.length === 0 && <p className="text-sm text-gray-500">{t('wb.cartEmpty')}</p>}
+            <div className="max-h-40 space-y-2 overflow-y-auto">
+              {lines.map(({ item, qty }) => (
+                <div key={item.id} className="flex items-center gap-2 text-sm">
+                  <span className="flex-1 truncate">{item.name}</span>
+                  <button className={secondaryCls} aria-label="-1" onClick={() => add(item.id, -1)}>
+                    <Minus className="size-4" />
+                  </button>
+                  <span className="w-6 text-center tabular-nums">{qty}</span>
+                  <button className={secondaryCls} aria-label="+1" onClick={() => add(item.id, 1)}>
+                    <Plus className="size-4" />
+                  </button>
+                  <span className="w-24 text-right tabular-nums">
+                    {formatMoney(item.salePrice * qty)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <ErrorBox>{error}</ErrorBox>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+              <span
+                className={`text-sm ${total > band.balance ? 'font-medium text-red-600' : 'text-gray-500'}`}
+              >
+                {total > band.balance
+                  ? t('wb.insufficient')
+                  : t('wb.after', { balance: formatMoney(band.balance - total) })}
+              </span>
+              <button
+                className={`${buttonCls} px-6 py-3 text-base`}
+                disabled={!total || total > band.balance || busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError('');
+                  try {
+                    const r = await api<{ wristband: Wristband }>(
+                      `/wristbands/${band.code}/charge`,
+                      {
+                        body: {
+                          unitId,
+                          clientRef: ref,
+                          items: lines.map((l) => ({ saleItemId: l.item.id, qty: l.qty })),
+                        },
+                      },
+                    );
+                    setBand(r.wristband);
+                    setDone(
+                      t('wb.charged', {
+                        amount: formatMoney(total),
+                        balance: formatMoney(r.wristband.balance),
+                      }),
+                    );
+                    setCart({});
+                    setRef(newRef());
+                  } catch (e) {
+                    setError((e as Error).message); // mesma ref: repetir não cobra duas vezes
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {t('wb.charge', { amount: formatMoney(total) })}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------- Caixa (activar, carregar, reembolsar, transferir, anular)
+
+function DeskTab({ unitId }: { unitId: string }) {
+  const { band, setBand, error, setError, onCode, reset } = useBand();
+  const { data: allMethods } = useApi<PaymentMethod[]>('/payment-methods');
+  const methods = (allMethods ?? []).filter((m) => m.active);
+  const [form, setForm] = useState({ holderName: '', phone: '', amount: '', methodId: '' });
+  const [transferring, setTransferring] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const methodId = form.methodId || methods[0]?.id || '';
+
+  const run = async (path: string, body: object) => {
+    setBusy(true);
+    setError('');
+    try {
+      setBand(await api<Wristband>(`/wristbands${path}`, { body: { unitId, ...body } }));
+      setForm({ holderName: '', phone: '', amount: '', methodId: form.methodId });
+      setTransferring(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onNewBand = useCallback(
+    (toCode: string) => band && run(`/${band.code}/transfer`, { toCode }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run lê o resto do estado; o leitor só reinicia ao mudar de pulseira
+    [band?.code, unitId],
+  );
+
+  if (!band)
+    return (
+      <>
+        <ErrorBox>{error}</ErrorBox>
+        <Scanner onCode={onCode} />
+      </>
+    );
+
+  const methodSelect = (
+    <label className="space-y-1 text-sm">
+      <span>{t('wb.method')}</span>
+      <select
+        className={inputCls}
+        value={methodId}
+        onChange={(e) => setForm({ ...form, methodId: e.target.value })}
+      >
+        {methods.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const amountInput = (label: TKey) => (
+    <label className="space-y-1 text-sm">
+      <span>{t(label)}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={1}
+        className={inputCls}
+        value={form.amount}
+        onChange={(e) => setForm({ ...form, amount: e.target.value })}
+      />
+    </label>
+  );
+  const amount = Number(form.amount) || 0;
+
+  return (
+    <div className="space-y-4">
+      <BandCard band={band} onReset={reset} />
+      <ErrorBox>{error}</ErrorBox>
+      {band.status === 'BLOCKED' && <ErrorBox>{t('wb.blocked')}</ErrorBox>}
+
+      {band.status === 'FREE' && (
+        <Section title={t('wb.activate')}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-sm">
+              <span>{t('wb.holder')}</span>
+              <input
+                className={inputCls}
+                value={form.holderName}
+                onChange={(e) => setForm({ ...form, holderName: e.target.value })}
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span>{t('wb.phone')}</span>
+              <input
+                type="tel"
+                className={inputCls}
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              />
+            </label>
+            {amountInput('wb.initialAmount')}
+            {methodSelect}
+          </div>
+          <button
+            className={buttonCls}
+            disabled={busy}
+            onClick={() =>
+              run(`/${band.code}/activate`, {
+                holderName: form.holderName,
+                phone: form.phone,
+                ...(amount > 0 && { amount, paymentMethodId: methodId }),
+              })
+            }
+          >
+            {t('wb.activate')}
+          </button>
+        </Section>
+      )}
+
+      {band.status === 'ACTIVE' && (
+        <>
+          <Section title={t('wb.topup')}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {amountInput('wb.amount')}
+              {methodSelect}
+            </div>
+            <button
+              className={buttonCls}
+              disabled={busy || amount <= 0}
+              onClick={() => run(`/${band.code}/topup`, { amount, paymentMethodId: methodId })}
+            >
+              <ArrowDownToLine className="size-4" />
+              {t('wb.topup')}
+            </button>
+          </Section>
+
+          <Section title={band.balance > 0 ? t('wb.refund') : t('wb.release')}>
+            {band.balance > 0 && (
+              <>
+                <p className="text-sm text-gray-500">
+                  {t('wb.refundHint', { amount: formatMoney(band.balance) })}
+                </p>
+                {methodSelect}
+              </>
+            )}
+            <ConfirmButton
+              onConfirm={() =>
+                run(`/${band.code}/refund`, band.balance > 0 ? { paymentMethodId: methodId } : {})
+              }
+            >
+              <span className="inline-flex items-center gap-2">
+                <ArrowUpFromLine className="size-4" />
+                {band.balance > 0 ? t('wb.refund') : t('wb.release')}
+              </span>
+            </ConfirmButton>
+          </Section>
+
+          <Section title={t('wb.transfer')}>
+            <p className="text-sm text-gray-500">{t('wb.transferHint')}</p>
+            {transferring ? (
+              <Scanner onCode={onNewBand} />
+            ) : (
+              <button className={secondaryCls} onClick={() => setTransferring(true)}>
+                {t('wb.scan')}
+              </button>
+            )}
+          </Section>
+        </>
+      )}
+
+      <History
+        txs={band.txs}
+        onVoid={band.status === 'ACTIVE' ? (id) => run(`/tx/${id}/void`, {}) : undefined}
+      />
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className={`${cardCls} space-y-3 p-4`}>
+      <h2 className="text-sm font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function History({ txs, onVoid }: { txs: Tx[]; onVoid?: (id: string) => void }) {
+  if (!txs.length) return null;
+  return (
+    <Section title={t('wb.history')}>
+      <ul className="divide-y text-sm">
+        {txs.map((x) => (
+          <li key={x.id} className="flex flex-wrap items-center gap-2 py-2">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">
+                {t(`wb.tx.${x.type}` as TKey)}
+                {x.voidedById && <span className="ml-2 text-red-600">({t('wb.voided')})</span>}
+              </div>
+              <div className="truncate text-xs text-gray-500">
+                {formatDateTime(x.createdAt)}
+                {x.items && ` · ${x.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}`}
+              </div>
+            </div>
+            <span
+              className={`tabular-nums ${x.amount < 0 ? 'text-red-600' : 'text-emerald-700'} ${x.voidedById ? 'line-through' : ''}`}
+            >
+              {formatMoney(x.amount)}
+            </span>
+            {onVoid && x.type === 'CHARGE' && !x.voidedById && (
+              <ConfirmButton onConfirm={() => onVoid(x.id)}>{t('wb.void')}</ConfirmButton>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+// ---------- Lista de pulseiras e lotes
+
+function BandsTab() {
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  const qs = new URLSearchParams({ ...(q && { q }), ...(status && { status }) }).toString();
+  const { data, error, reload } = useApi<Wristband[]>(`/wristbands?${qs}`);
+  const [count, setCount] = useState('50');
+  const [err, setErr] = useState('');
+  const pdf = (codes: string[]) =>
+    apiDownload(`/wristbands/qr.pdf?codes=${codes.join(',')}`, 'pulseiras-qr.pdf').catch(
+      (e: Error) => setErr(e.message),
+    );
+
+  return (
+    <div className="space-y-4">
+      <Section title={t('wb.batch')}>
+        <p className="text-sm text-gray-500">{t('wb.batchHint')}</p>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="space-y-1 text-sm">
+            <span className="block">{t('wb.batchCount')}</span>
+            <input
+              type="number"
+              min={1}
+              max={200}
+              className={`${inputBase} w-28`}
+              value={count}
+              onChange={(e) => setCount(e.target.value)}
+            />
+          </label>
+          <button
+            className={buttonCls}
+            onClick={async () => {
+              setErr('');
+              try {
+                const r = await api<{ codes: string[] }>('/wristbands/batch', {
+                  body: { count: Number(count) },
+                });
+                reload();
+                await pdf(r.codes);
+              } catch (e) {
+                setErr((e as Error).message);
+              }
+            }}
+          >
+            <QrCode className="size-4" />
+            {t('wb.batch')}
+          </button>
+        </div>
+        <ErrorBox>{err}</ErrorBox>
+      </Section>
+
+      <div className="flex flex-wrap gap-2">
+        <input
+          className={`${inputBase} min-w-0 flex-1`}
+          placeholder={t('common.search')}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <select
+          className={inputBase}
+          aria-label="status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+        >
+          <option value="">{t('common.all')}</option>
+          {(['ACTIVE', 'FREE', 'BLOCKED'] as const).map((s) => (
+            <option key={s} value={s}>
+              {t(`wb.status.${s}`)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <ErrorBox>{error}</ErrorBox>
+      <div className="overflow-x-auto rounded-xl border bg-white shadow-xs">
+        <table className={tableCls}>
+          <thead>
+            <tr>
+              <th className={thCls}>{t('wb.code')}</th>
+              <th className={thCls}>{t('wb.holder')}</th>
+              <th className={`${thCls} text-right`}>{t('wb.balance')}</th>
+              <th className={thCls} />
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {(data ?? []).map((w) => (
+              <tr key={w.id}>
+                <td className={tdCls}>
+                  <div className="font-mono">{w.code}</div>
+                  <Badge tone={statusTone[w.status]}>{t(`wb.status.${w.status}` as TKey)}</Badge>
+                </td>
+                <td className={tdCls}>
+                  {w.holderName ?? '—'}
+                  {w.phone && <div className="text-xs text-gray-500">{w.phone}</div>}
+                </td>
+                <td className={`${tdCls} text-right tabular-nums`}>{formatMoney(w.balance)}</td>
+                <td className={`${tdCls} text-right`}>
+                  <button className={secondaryCls} onClick={() => pdf([w.code])}>
+                    {t('wb.printQr')}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Movimentos e resumo
+
+type TxRow = Tx & {
+  wristband: { code: string };
+  paymentMethod: { name: string } | null;
+  unit: { name: string };
+  userName: string | null;
+};
+type TxList = {
+  txs: TxRow[];
+  summary: {
+    topups: number;
+    charges: number;
+    refunds: number;
+    outstanding: number;
+    activeWristbands: number;
+  };
+};
+
+function TxsTab({ unitId }: { unitId: string }) {
+  const [from, setFrom] = useState(today());
+  const [to, setTo] = useState(today());
+  const qs = new URLSearchParams({ from, to, ...(unitId && { unitId }) }).toString();
+  const { data, error } = useApi<TxList>(`/wristbands/txs?${qs}`);
+  const s = data?.summary;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <input
+          type="date"
+          aria-label={t('reports.from')}
+          className={inputBase}
+          value={from}
+          max={to}
+          onChange={(e) => e.target.value && setFrom(e.target.value)}
+        />
+        <span>–</span>
+        <input
+          type="date"
+          aria-label={t('reports.to')}
+          className={inputBase}
+          value={to}
+          min={from}
+          onChange={(e) => e.target.value && setTo(e.target.value)}
+        />
+      </div>
+      <ErrorBox>{error}</ErrorBox>
+      {s && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard
+            icon={ArrowDownToLine}
+            label={t('wb.summary.topups')}
+            value={formatMoney(s.topups)}
+            tone="emerald"
+          />
+          <StatCard
+            icon={ShoppingBag}
+            label={t('wb.summary.charges')}
+            value={formatMoney(s.charges)}
+          />
+          <StatCard
+            icon={ArrowUpFromLine}
+            label={t('wb.summary.refunds')}
+            value={formatMoney(s.refunds)}
+            tone="amber"
+          />
+          <StatCard
+            icon={Wallet}
+            label={t('wb.summary.outstanding')}
+            value={formatMoney(s.outstanding)}
+            hint={t('wb.summary.active', { n: s.activeWristbands })}
+          />
+        </div>
+      )}
+      <div className="overflow-x-auto rounded-xl border bg-white shadow-xs">
+        <table className={tableCls}>
+          <thead>
+            <tr>
+              <th className={thCls}>{t('common.date')}</th>
+              <th className={thCls}>{t('wb.code')}</th>
+              <th className={thCls}>{t('wb.holder')}</th>
+              <th className={thCls}>{t('wb.method')}</th>
+              <th className={thCls}>{t('wb.user')}</th>
+              <th className={`${thCls} text-right`}>{t('common.total')}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {(data?.txs ?? []).map((x) => (
+              <tr key={x.id}>
+                <td className={tdCls}>
+                  {formatDateTime(x.createdAt)}
+                  <div className="text-xs text-gray-500">
+                    {t(`wb.tx.${x.type}` as TKey)}
+                    {x.voidedById && ` (${t('wb.voided')})`}
+                    {x.items && ` · ${x.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}`}
+                  </div>
+                </td>
+                <td className={`${tdCls} font-mono`}>{x.wristband.code}</td>
+                <td className={tdCls}>{x.holderName ?? '—'}</td>
+                <td className={tdCls}>{x.paymentMethod?.name ?? '—'}</td>
+                <td className={tdCls}>{x.userName ?? '—'}</td>
+                <td
+                  className={`${tdCls} text-right tabular-nums ${x.amount < 0 ? 'text-red-600' : 'text-emerald-700'}`}
+                >
+                  {formatMoney(x.amount)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
