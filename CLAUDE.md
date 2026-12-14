@@ -299,6 +299,7 @@ Implementado com a **Anthropic API** (tool use). O modelo **nunca acede à BD di
 - Consumos entram pelo circuito das vendas do agente POS (`ingestAgentSales`, sistema "Pulseiras"): receita sem IVA (`Tenant.wristbandVatPct`), `SALE_OUT` pelas fichas, anulação estornada. As sobreposições de importação comparam só o mesmo POS.
 - Fecho de caixa ("preencher do POS"): + carregamentos − reembolsos por meio de pagamento.
 - Perfis: **Bar** (`wristbands.charge`, entra directo no ecrã) e **Caixa** (+ `wristbands.manage`). App Android `apps/pulseiras`: terminal sem menu (`/terminal-pulseiras`) com NFC nativo (número do chip = código; regista-se na Caixa na primeira leitura), QR e artigos. O terminal liga-se a uma unidade com uma chave (`Unit.wristbandKeyHash`, Definições → Pulseiras); entra-se escolhendo o utilizador e com PIN de 4 números (`User.pinHash`, `POST /auth/pin-login`, 5 erros bloqueiam 5 min); a sessão não termina por inactividade.
+- Artigos e preços do terminal por unidade (`GET /wristbands/menu?unitId`): catálogo do POS enviado pelo agente (`POST /pos-agent/catalog`, `PosCatalogItem`, preço com IVA da lista `POS_PRICE_LISTS`) — mapeado a ficha vende pela ficha, sem ficha fica pendente (`Winrest:<código>`); mais as fichas com preço que não estão no catálogo. O preço é sempre do servidor.
 
 ## 8. Modelo de dados (resumo)
 

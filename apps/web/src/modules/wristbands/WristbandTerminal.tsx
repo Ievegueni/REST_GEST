@@ -6,7 +6,7 @@ import { t } from '../../i18n';
 import { api, ApiError } from '../../lib/api';
 import { formatMoney } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
-import { ChargeTab, DeskTab } from './WristbandsPage';
+import { ChargeTab, DeskTab, type MenuItem } from './WristbandsPage';
 
 /**
  * Terminal das pulseiras (app Android `apps/pulseiras`): ecrã inteiro, sem menu nem marca.
@@ -373,7 +373,7 @@ function Working({ unit, theme }: { unit: { id: string; name: string } | null; t
         ) : !unitId ? null : current === 'charge' ? (
           <ChargeTab key={unitId} unitId={unitId} />
         ) : current === 'prices' ? (
-          <PriceList />
+          <PriceList unitId={unitId} />
         ) : (
           <DeskTab key={unitId} unitId={unitId} />
         )}
@@ -383,9 +383,8 @@ function Working({ unit, theme }: { unit: { id: string; name: string } | null; t
 }
 
 /** Consulta rápida de preços, sem ler pulseira (o cliente pergunta antes de pedir). */
-function PriceList() {
-  const { data, error } =
-    useApi<{ id: string; code: string; name: string; salePrice: number }[]>('/wristbands/menu');
+function PriceList({ unitId }: { unitId: string }) {
+  const { data, error } = useApi<MenuItem[]>(`/wristbands/menu?unitId=${unitId}`);
   const [search, setSearch] = useState('');
   const q = search.trim().toLowerCase();
   const shown = (data ?? []).filter(
@@ -405,7 +404,7 @@ function PriceList() {
           <li key={m.id} className="flex items-center gap-3 px-4 py-3.5 text-lg">
             <span className="flex-1">{m.name}</span>
             <span className="font-semibold whitespace-nowrap tabular-nums">
-              {formatMoney(m.salePrice)}
+              {formatMoney(m.price)}
             </span>
           </li>
         ))}

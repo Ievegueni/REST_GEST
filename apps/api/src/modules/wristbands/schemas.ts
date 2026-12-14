@@ -29,7 +29,7 @@ export const chargeSchema = z.object({
   /** id gerado no telemóvel por cobrança: repetir o pedido não cobra duas vezes */
   clientRef: z.string().trim().min(8).max(64),
   items: z
-    .array(z.object({ saleItemId: z.string().min(1), qty: z.coerce.number().int().min(1).max(99) }))
+    .array(z.object({ id: z.string().min(1), qty: z.coerce.number().int().min(1).max(99) }))
     .min(1)
     .max(50),
 });
@@ -49,3 +49,20 @@ export const listQuery = z.object({
   status: z.enum(['FREE', 'ACTIVE', 'BLOCKED']).optional(),
 });
 export const txsQuery = z.object({ unitId: unitId.optional(), from: day, to: day });
+
+const posText = (max: number) => z.string().trim().min(1).max(max);
+/** Catálogo enviado pelo agente POS (lista completa: o que não vier fica inactivo). */
+export const catalogSchema = z.object({
+  posName: posText(50),
+  items: z
+    .array(
+      z.object({
+        code: posText(50),
+        name: posText(200),
+        /** com IVA */
+        price: z.number().min(0).max(1e9),
+      }),
+    )
+    .max(20000),
+});
+export const menuQuery = z.object({ unitId });

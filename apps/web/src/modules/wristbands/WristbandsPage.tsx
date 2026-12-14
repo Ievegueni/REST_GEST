@@ -53,7 +53,8 @@ type Wristband = {
   updatedAt: string;
   txs: Tx[];
 };
-type MenuItem = { id: string; code: string; name: string; salePrice: number };
+/** artigo do menu da unidade (catálogo do POS ou ficha técnica); preço com IVA */
+export type MenuItem = { id: string; code: string; name: string; price: number };
 type PaymentMethod = { id: string; name: string; active: boolean };
 
 const statusTone = { FREE: 'gray', ACTIVE: 'emerald', BLOCKED: 'red' } as const;
@@ -152,7 +153,7 @@ function BandCard({ band, onReset }: { band: Wristband; onReset: () => void }) {
 
 export function ChargeTab({ unitId }: { unitId: string }) {
   const { band, setBand, error, setError, onCode, reset } = useBand();
-  const { data: menu } = useApi<MenuItem[]>('/wristbands/menu');
+  const { data: menu } = useApi<MenuItem[]>(`/wristbands/menu?unitId=${unitId}`);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [ref, setRef] = useState(newRef);
   const [search, setSearch] = useState('');
@@ -166,8 +167,11 @@ export function ChargeTab({ unitId }: { unitId: string }) {
       return q > 0 ? { ...rest, [id]: q } : rest;
     });
   const byId = new Map((menu ?? []).map((m) => [m.id, m]));
-  const lines = Object.entries(cart).map(([id, qty]) => ({ item: byId.get(id)!, qty }));
-  const total = lines.reduce((s, l) => s + l.item.salePrice * l.qty, 0);
+  const lines = Object.entries(cart).flatMap(([id, qty]) => {
+    const item = byId.get(id);
+    return item ? [{ item, qty }] : [];
+  });
+  const total = lines.reduce((s, l) => s + l.item.price * l.qty, 0);
   const next = () => {
     reset();
     setCart({});
@@ -219,7 +223,7 @@ export function ChargeTab({ unitId }: { unitId: string }) {
               >
                 <div className="line-clamp-2 pr-6 text-base font-medium">{m.name}</div>
                 <div className="mt-1 text-base text-gray-500 tabular-nums">
-                  {formatMoney(m.salePrice)}
+                  {formatMoney(m.price)}
                 </div>
                 {cart[m.id] && (
                   <span className="absolute top-2 right-2 rounded-full bg-brand-600 px-2 text-xs font-semibold text-white">
@@ -251,7 +255,7 @@ export function ChargeTab({ unitId }: { unitId: string }) {
                     <Plus className="size-6" />
                   </button>
                   <span className="w-24 text-right tabular-nums">
-                    {formatMoney(item.salePrice * qty)}
+                    {formatMoney(item.price * qty)}
                   </span>
                 </div>
               ))}
@@ -278,7 +282,7 @@ export function ChargeTab({ unitId }: { unitId: string }) {
                         body: {
                           unitId,
                           clientRef: ref,
-                          items: lines.map((l) => ({ saleItemId: l.item.id, qty: l.qty })),
+                          items: lines.map((l) => ({ id: l.item.id, qty: l.qty })),
                         },
                       },
                     );

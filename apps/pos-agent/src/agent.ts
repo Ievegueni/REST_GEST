@@ -4,7 +4,9 @@
  *  - mesas: envia a lista das mesas abertas (ocupa/liberta as mesas no RestoGest);
  *  - vendas: envia as facturas fechadas dos últimos dias que o servidor ainda não tem
  *    (receita, stock e caixa em tempo real);
- *  - cozinha (POS_KITCHEN=on): envia os artigos pedidos nas mesas abertas, com a zona (ecrã de cozinha).
+ *  - cozinha (POS_KITCHEN=on): envia os artigos pedidos nas mesas abertas, com a zona (ecrã de cozinha);
+ *  - catálogo (POS_CATALOG=on): envia os artigos à venda com o preço (com IVA) da lista de preços
+ *    da unidade (POS_PRICE_LISTS) — terminal das pulseiras; só quando muda.
  * Se uma leitura falhar não envia nada dessa parte — nunca liberta mesas nem perde vendas por engano.
  *
  *   node --env-file=.env dist/agent.js          sincroniza a cada POS_SYNC_SECONDS
@@ -31,6 +33,11 @@ const dbPath = env('POS_DB_PATH');
 const tablesQuery = process.env.POS_OPEN_TABLES_QUERY;
 const salesOn = process.env.POS_SALES !== 'off';
 const kitchenOn = process.env.POS_KITCHEN === 'on';
+const catalogOn = process.env.POS_CATALOG === 'on';
+// listas de preços do Winrest por ordem de preferência (ex.: "Preco 2,Preco 1" = preço da praia,
+// senão o normal); cada unidade tem o seu agente e a sua lista
+const priceLists = list(env('POS_PRICE_LISTS', 'Preco 1'));
+const catalogEveryMs = Number(env('POS_CATALOG_MINUTES', '15')) * 60_000;
 // Códigos da BD do Winrest (BD de demonstração analisada em 2026-11); confirmar com --check.
 const posName = env('POS_NAME', 'Winrest');
 const saleTypes = list(env('POS_SALE_DOCTYPES', '1018,1005')); // Factura-recibo, Factura
@@ -224,6 +231,45 @@ function kitchenLines(db: DatabaseSync) {
   }));
 }
 
+// ---------------------------------------------------------------- Catálogo
+
+/**
+ * Artigos à venda e activos com o preço da primeira lista de POS_PRICE_LISTS que o tenha.
+ * Só listas com IVA incluído (o terminal cobra o preço final). Código = `product.code`,
+ * o mesmo das linhas de venda (`docmovdetail.product_code`).
+ */
+function catalog(db: DatabaseSync) {
+  const rows = all(
+    db,
+    `SELECT p.code, p.description, sd.price, s.description AS list, sh.taxincluded
+     FROM product p
+     JOIN saleprice_detail sd ON sd.product_id = p.id AND sd.deleted = 0
+       AND sd.unit_id = p.default_sale_unit_id
+     JOIN saleprice_header sh ON sh.id = sd.saleprice_header_id AND sh.deleted = 0
+     JOIN saleprice s ON s.id = sh.saleprice_id AND s.deleted = 0
+     WHERE p.deleted = 0 AND p.forsale = 1 AND p.status = 1 AND p.code <> '' AND sd.price > 0
+       AND s.description IN (${marks(priceLists.length)})`,
+    ...priceLists,
+  );
+  const best = new Map<string, { code: string; name: string; price: number; rank: number }>();
+  for (const r of rows) {
+    if (Number(r.taxincluded) !== 1) continue;
+    const code = String(r.code).trim();
+    const rank = priceLists.indexOf(String(r.list));
+    const cur = best.get(code);
+    if (!cur || rank < cur.rank)
+      best.set(code, {
+        code,
+        name: String(r.description ?? code).trim(),
+        price: Number(r.price),
+        rank,
+      });
+  }
+  return [...best.values()]
+    .map(({ rank: _, ...i }) => i)
+    .sort((a, b) => a.code.localeCompare(b.code));
+}
+
 // ---------------------------------------------------------------- --check
 
 if (process.argv.includes('--check')) {
@@ -233,6 +279,10 @@ if (process.argv.includes('--check')) {
       const k = kitchenLines(db);
       const zones = [...new Set(k.map((l) => l.zone))];
       console.log(`Cozinha: ${k.length} artigos em contas abertas; zonas: ${zones.join(', ')}`);
+    }
+    if (catalogOn) {
+      const c = catalog(db);
+      console.log(`Catálogo (${priceLists.join(' > ')}): ${c.length} artigos, ex.:`, c.slice(0, 5));
     }
     if (salesOn) {
       const ids = closedSaleIds(db);
@@ -281,6 +331,25 @@ async function syncKitchen() {
   const msg = d.created || d.closed ? `cozinha: +${d.created} talões · ${d.closed} fechados` : '';
   if (msg && msg !== lastKitchen) log(msg);
   lastKitchen = msg;
+}
+
+/** Envia o catálogo no arranque e depois a cada POS_CATALOG_MINUTES, só se mudou. */
+let lastCatalog = '';
+let nextCatalog = 0;
+async function syncCatalog() {
+  if (Date.now() < nextCatalog) return;
+  const items = withDb(catalog);
+  const json = JSON.stringify(items);
+  if (json !== lastCatalog) {
+    const d = await call<{ items: number; changed: number; deactivated: number }>('/catalog', {
+      posName,
+      items,
+    });
+    lastCatalog = json;
+    if (d.changed || d.deactivated)
+      log(`catálogo: ${d.items} artigos · ${d.changed} alterados · ${d.deactivated} retirados`);
+  }
+  nextCatalog = Date.now() + catalogEveryMs;
 }
 
 /** Facturas que o servidor já tem (ou recusou de vez): não se voltam a perguntar até reiniciar. */
@@ -332,6 +401,7 @@ log(`agente POS a sincronizar com ${apiUrl} a cada ${everyMs / 1000}s`);
 for (;;) {
   if (tablesQuery) await syncTables().catch((e: Error) => log(`erro (mesas): ${e.message}`));
   if (kitchenOn) await syncKitchen().catch((e: Error) => log(`erro (cozinha): ${e.message}`));
+  if (catalogOn) await syncCatalog().catch((e: Error) => log(`erro (catálogo): ${e.message}`));
   if (salesOn)
     await syncSales().catch((e: Error) => {
       log(`erro (vendas): ${e.message}`);

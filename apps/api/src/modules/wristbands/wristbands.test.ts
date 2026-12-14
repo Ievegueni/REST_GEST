@@ -21,7 +21,7 @@ const sell = (code: string, qty = 1, clientRef = `ref-${++ref}-${Date.now()}`) =
   post(`/${code}/charge`, {
     unitId: T.unit.id,
     clientRef,
-    items: [{ saleItemId: ids.beerItem, qty }],
+    items: [{ id: ids.beerItem, qty }],
   });
 const balance = async (code: string) =>
   (await db.wristband.findFirstOrThrow({ where: { code } })).balance;
@@ -227,6 +227,58 @@ describe('pulseiras', () => {
     expect((await post(`/${uid}/register`, {})).statusCode).toBe(409);
   });
 
+  it('catálogo do POS: preço da lista do agente, artigo sem ficha vende-se e fica pendente', async () => {
+    const agentKey = (await api('POST', `/api/units/${T.unit.id}/pos-agent-key`)).json().data.key;
+    const catalog = (items: object[]) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/pos-agent/catalog',
+        headers: { 'x-agent-key': agentKey },
+        payload: { posName: 'Winrest', items },
+      });
+    await api('PUT', '/api/pos-mappings', {
+      posName: 'Winrest',
+      posCode: '62',
+      saleItemId: ids.beerItem,
+    });
+    const r = await catalog([
+      { code: '62', name: 'Cerveja Cuca', price: 1500 },
+      { code: 'X9', name: 'Sumo natural', price: 800 },
+    ]);
+    expect(r.json().data).toEqual({ items: 2, changed: 2, deactivated: 0 });
+    const menu = (await api('GET', `/api/wristbands/menu?unitId=${T.unit.id}`)).json().data;
+    const beer = menu.find((m: { id: string }) => m.id === ids.beerItem);
+    expect(beer).toMatchObject({ name: 'Cerveja Cuca', price: 1500, code: 'CERV' });
+    const juice = menu.find((m: { name: string }) => m.name === 'Sumo natural');
+    expect(juice).toMatchObject({ saleItemId: null, code: 'Winrest:X9', price: 800 });
+
+    const c = codes[2]!;
+    await post(`/${c}/activate`, { unitId: T.unit.id, amount: 5000, paymentMethodId: ids.nu });
+    const s0 = await stock();
+    const res = await post(`/${c}/charge`, {
+      unitId: T.unit.id,
+      clientRef: 'catalog-ref-1',
+      items: [
+        { id: ids.beerItem, qty: 1 },
+        { id: juice.id, qty: 2 },
+      ],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(await balance(c)).toBe(5000 - 1500 - 1600);
+    expect(await stock()).toBe(s0! - 1); // o sumo não tem ficha: fica pendente, sem stock
+    const pending = await db.salesImportLine.findFirstOrThrow({
+      where: { posCode: 'Winrest:X9' },
+    });
+    expect(pending.postedAt).toBeNull();
+
+    // catálogo novo sem o sumo: sai do menu (e não se vende); repetir igual não muda nada
+    expect(
+      (await catalog([{ code: '62', name: 'Cerveja Cuca', price: 1500 }])).json().data,
+    ).toEqual({ items: 1, changed: 0, deactivated: 1 });
+    const after = (await api('GET', `/api/wristbands/menu?unitId=${T.unit.id}`)).json().data;
+    expect(after.some((m: { name: string }) => m.name === 'Sumo natural')).toBe(false);
+  });
+
   it('terminal: chave da unidade, lista quem tem PIN, PIN errado bloqueia ao 5º', async () => {
     const term = (method: 'GET' | 'POST', url: string, key: string, payload?: object) =>
       app.inject({ method, url: `/api/auth${url}`, headers: { 'x-terminal-key': key }, payload });
@@ -264,7 +316,7 @@ describe('pulseiras', () => {
     const res = await other('POST', `/api/wristbands/${b}/charge`, {
       unitId: O.unit.id,
       clientRef: 'x-tenant-1',
-      items: [{ saleItemId: ids.beerItem, qty: 1 }],
+      items: [{ id: ids.beerItem, qty: 1 }],
     });
     expect(res.statusCode).toBe(404);
   });

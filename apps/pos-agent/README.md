@@ -26,6 +26,16 @@ impressão do produto (`store_product.printzone_id` → Cozinha, Bar, Sushi…).
 (o Winrest não guarda uma hora legível por linha), por isso usar `POS_SYNC_SECONDS=5`.
 Ecrã: `/cozinha?zona=Cozinha` (TV com teclado numérico/bump bar, toque ou rato).
 
+**Catálogo** (`POS_CATALOG=on`, extra Pulseiras) — os artigos à venda e activos com o preço de venda
+(com IVA) da lista de preços da unidade, para o terminal das pulseiras. `POS_PRICE_LISTS` = listas por
+ordem de preferência (ex.: `Preco 2,Preco 1`: preço da praia, senão o normal). Envia ao arrancar e
+a cada `POS_CATALOG_MINUTES` (15), só quando algo muda; artigo que sai do Winrest sai do terminal.
+No terminal, artigo mapeado a uma ficha técnica vende-se pela ficha (stock); sem ficha vende-se na
+mesma e a linha fica pendente de mapeamento (`Winrest:<código>`).
+Preços no Winrest: `saleprice` (listas "Preco 1", "Preco 2") → `saleprice_header` (`taxincluded`)
+→ `saleprice_detail` (preço por produto e unidade de venda). A coluna `product.saleprice` não é usada
+(desactualizada na BD do Palace).
+
 Se a leitura falhar, não envia nada — nunca liberta mesas nem perde vendas por engano; ao voltar, retoma onde ficou.
 Só precisa de saída HTTPS para a internet — nada a abrir na firewall. Sem dependências: Node.js ≥ 22.13.
 

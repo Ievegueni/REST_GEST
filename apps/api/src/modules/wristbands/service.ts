@@ -28,7 +28,77 @@ const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 /** Código aleatório (50 bits): não se adivinha o de outra pulseira a partir do seu. */
 export const newCode = () => [...randomBytes(10)].map((b) => ALPHABET[b & 31]).join('');
 
-type Item = { saleItemId: string; code: string; name: string; qty: number; price: number };
+/** Linha cobrada: `code` é o código da linha de venda (sistema "Pulseiras"). */
+type Item = {
+  saleItemId: string | null;
+  code: string;
+  name: string;
+  qty: number;
+  price: number;
+};
+
+/** Artigo do terminal: ficha técnica (id = ficha) ou artigo do POS ainda sem ficha (id = pos:…). */
+export type MenuItem = {
+  id: string;
+  saleItemId: string | null;
+  code: string;
+  name: string;
+  price: number;
+};
+
+/**
+ * Artigos e preços (com IVA) do terminal numa unidade:
+ * 1. catálogo do POS da unidade (agente): preço da lista configurada no agente; se o artigo
+ *    está mapeado a uma ficha técnica, vende-se essa ficha (stock pela ficha), senão vende-se
+ *    o artigo do POS e a linha fica pendente de mapeamento (como nas vendas do POS);
+ * 2. fichas técnicas com preço de venda que não estão no catálogo.
+ * Artigos mapeados como "ignorar" (ex.: taxa de serviço) não aparecem.
+ */
+export async function unitMenu(auth: AuthContext, unitId: string): Promise<MenuItem[]> {
+  const catalog = await auth.db.posCatalogItem.findMany({ where: { unitId, active: true } });
+  const mappings = catalog.length
+    ? await auth.db.posItemMapping.findMany({
+        where: {
+          OR: [...new Set(catalog.map((c) => c.posName))].map((posName) => ({
+            posName,
+            posCode: { in: catalog.filter((c) => c.posName === posName).map((c) => c.code) },
+          })),
+        },
+      })
+    : [];
+  const mapping = new Map(mappings.map((m) => [`${m.posName}|${m.posCode}`, m]));
+  const saleItems = await auth.db.saleItem.findMany({
+    where: { active: true, isSubRecipe: false },
+  });
+  const ficha = new Map(saleItems.map((x) => [x.id, x]));
+
+  const menu = new Map<string, MenuItem>();
+  for (const c of catalog) {
+    const m = mapping.get(`${c.posName}|${c.code}`);
+    if (m?.ignore || c.price <= 0) continue;
+    const f = m?.saleItemId ? ficha.get(m.saleItemId) : undefined;
+    if (m?.saleItemId && !f) continue; // ficha inactiva
+    const id = f ? f.id : `pos:${c.id}`;
+    if (!menu.has(id))
+      menu.set(id, {
+        id,
+        saleItemId: f?.id ?? null,
+        code: f ? f.code : `${c.posName}:${c.code}`,
+        name: c.name,
+        price: c.price,
+      });
+  }
+  for (const f of saleItems)
+    if (f.salePrice && !menu.has(f.id))
+      menu.set(f.id, {
+        id: f.id,
+        saleItemId: f.id,
+        code: f.code,
+        name: f.name,
+        price: f.salePrice,
+      });
+  return [...menu.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt'));
+}
 
 async function find(auth: AuthContext, code: string) {
   const w = await auth.db.wristband.findFirst({ where: { code } });
@@ -155,7 +225,7 @@ async function postSale(auth: AuthContext, tx: WristbandTx) {
   const items = tx.items as Item[];
   const net = await netOf(auth);
   try {
-    for (const i of items)
+    for (const i of items.filter((x) => x.saleItemId))
       await auth.db.posItemMapping.upsert({
         where: {
           tenantId_posName_posCode: {
@@ -214,16 +284,12 @@ export async function charge(auth: AuthContext, code: string, input: z.infer<typ
   const w = await find(auth, code);
   assertActive(w);
 
-  const ids = [...new Set(input.items.map((i) => i.saleItemId))];
-  const saleItems = await auth.db.saleItem.findMany({
-    where: { id: { in: ids }, active: true, isSubRecipe: false },
-  });
-  const byId = new Map(saleItems.map((s) => [s.id, s]));
+  // preços sempre do servidor (menu da unidade), nunca do telemóvel
+  const menu = new Map((await unitMenu(auth, input.unitId)).map((m) => [m.id, m]));
   const items: Item[] = input.items.map((i) => {
-    const s = byId.get(i.saleItemId);
-    if (!s) throw new AppError('VALIDATION_ERROR', 'Artigo inválido ou inactivo');
-    if (!s.salePrice) throw new AppError('VALIDATION_ERROR', `Artigo sem preço: ${s.name}`);
-    return { saleItemId: s.id, code: s.code, name: s.name, qty: i.qty, price: s.salePrice };
+    const m = menu.get(i.id);
+    if (!m) throw new AppError('VALIDATION_ERROR', 'Artigo inválido, inactivo ou sem preço');
+    return { saleItemId: m.saleItemId, code: m.code, name: m.name, qty: i.qty, price: m.price };
   });
   const total = items.reduce((s, i) => s + i.price * i.qty, 0);
 
@@ -573,4 +639,46 @@ export async function wristbandSummary(
     activeWristbands: outstanding._count._all,
     items,
   };
+}
+
+/**
+ * Catálogo do POS de uma unidade (agente): grava nomes e preços; o que não vier fica inactivo.
+ * ponytail: um upsert por artigo (~1500 no Palace, a cada 15 min só quando muda); em lote se pesar.
+ */
+export async function syncCatalog(
+  auth: AuthContext,
+  unitId: string,
+  input: { posName: string; items: { code: string; name: string; price: number }[] },
+) {
+  const now = await auth.db.posCatalogItem.findMany({ where: { unitId, posName: input.posName } });
+  const before = new Map(now.map((c) => [c.code, c]));
+  const seen = new Set<string>();
+  let changed = 0;
+  for (const i of input.items) {
+    if (seen.has(i.code)) continue;
+    seen.add(i.code);
+    const price = Math.round(i.price);
+    const b = before.get(i.code);
+    if (b && b.active && b.name === i.name && b.price === price) continue;
+    await auth.db.posCatalogItem.upsert({
+      where: {
+        tenantId_unitId_posName_code: {
+          tenantId: auth.tenantId,
+          unitId,
+          posName: input.posName,
+          code: i.code,
+        },
+      },
+      create: { unitId, posName: input.posName, code: i.code, name: i.name, price },
+      update: { name: i.name, price, active: true },
+    });
+    changed++;
+  }
+  const gone = now.filter((c) => c.active && !seen.has(c.code)).map((c) => c.id);
+  if (gone.length)
+    await auth.db.posCatalogItem.updateMany({
+      where: { id: { in: gone } },
+      data: { active: false },
+    });
+  return { items: seen.size, changed, deactivated: gone.length };
 }

@@ -138,6 +138,7 @@ model Tenant {
   kitchenItems           KitchenItem[]
   wristbands             Wristband[]
   wristbandTxs           WristbandTx[]
+  posCatalog             PosCatalogItem[]
 }
 
 model Unit {
@@ -175,6 +176,7 @@ model Unit {
   posDocuments    PosDocument[]
   kitchenTickets  KitchenTicket[]
   wristbandTxs    WristbandTx[]
+  posCatalog      PosCatalogItem[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, id])
@@ -2018,4 +2020,24 @@ model WristbandTx {
   @@unique([tenantId, clientRef])
   @@index([tenantId, wristbandId, createdAt])
   @@index([tenantId, unitId, createdAt])
+}
+
+/// Catálogo do POS por unidade (enviado pelo agente): artigo, nome e preço de venda com IVA da lista
+/// de preços configurada no agente. É o que o terminal das pulseiras mostra e cobra nessa unidade.
+model PosCatalogItem {
+  id        String   @id @default(cuid())
+  tenantId  String   @default(dbgenerated("current_setting('app.tenant_id')"))
+  unitId    String
+  posName   String
+  code      String
+  name      String
+  /// preço de venda com IVA, AOA
+  price     Int
+  active    Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  unit   Unit   @relation(fields: [tenantId, unitId], references: [tenantId, id])
+
+  @@unique([tenantId, unitId, posName, code])
 }

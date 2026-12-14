@@ -41,6 +41,7 @@ export async function deleteTenants(ids: string[]) {
   await prisma.aiReport.deleteMany({ where });
   await prisma.refreshToken.deleteMany({ where });
   await prisma.passwordReset.deleteMany({ where });
+  await prisma.posCatalogItem.deleteMany({ where });
   await prisma.wristbandTx.deleteMany({ where });
   await prisma.wristband.deleteMany({ where });
   await prisma.kitchenItem.deleteMany({ where });

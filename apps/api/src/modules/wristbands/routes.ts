@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { audit } from '../../core/audit';
-import { protect } from '../../core/auth';
+import { agentRoute, agentUnitId, assertUnitAccess, protect } from '../../core/auth';
 import { sha256 } from '../../core/crypto';
 import { idParam } from '../../core/schemas';
 import { pdfHeader, renderPdf } from '../reports/export';
@@ -12,6 +12,8 @@ import {
   chargeSchema,
   codeParam,
   listQuery,
+  menuQuery,
+  catalogSchema,
   qrQuery,
   refundSchema,
   topupSchema,
@@ -33,6 +35,8 @@ import {
   transfer,
   voidCharge,
   wristbandSummary,
+  unitMenu,
+  syncCatalog,
 } from './service';
 
 export async function wristbandRoutes(app: FastifyInstance) {
@@ -42,13 +46,20 @@ export async function wristbandRoutes(app: FastifyInstance) {
   const code = (p: unknown) => codeParam.parse(p).code;
 
   /** Artigos à venda: fichas activas com preço. */
-  app.get('/wristbands/menu', charging, async (req) => ({
-    data: await req.auth.db.saleItem.findMany({
-      where: { active: true, isSubRecipe: false, salePrice: { not: null } },
-      select: { id: true, code: true, name: true, salePrice: true },
-      orderBy: { name: 'asc' },
+  app.get('/wristbands/menu', charging, async (req) => {
+    const { unitId } = menuQuery.parse(req.query);
+    assertUnitAccess(req.auth, unitId);
+    return { data: await unitMenu(req.auth, unitId) };
+  });
+
+  /** Agente POS: catálogo da unidade (artigos e preços com IVA da lista configurada no agente). */
+  app.post(
+    '/pos-agent/catalog',
+    { ...agentRoute('wristbands'), bodyLimit: 10 * 1024 * 1024 },
+    async (req) => ({
+      data: await syncCatalog(req.auth, agentUnitId(req.auth), catalogSchema.parse(req.body)),
     }),
-  }));
+  );
 
   app.get('/wristbands', manage, async (req) => ({
     data: await listWristbands(req.auth, listQuery.parse(req.query)),
