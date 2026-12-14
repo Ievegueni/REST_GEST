@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.NFC" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- impressora térmica integrada (terminais NYX): serviço do fabricante -->
+    <queries>
+        <package android:name="net.nyx.printerservice" />
+    </queries>
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
     <application

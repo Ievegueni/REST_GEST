@@ -187,6 +187,7 @@ Marcar `[x]` ao concluir. Cada sprint termina com testes a passar e deploy em st
 - [x] Terminal: chave por unidade, escolher utilizador + PIN de 4 números (teclado no ecrã), sessão sem fim por inactividade, botões grandes
 - [x] Catálogo do Winrest no terminal: agente envia artigos e preços (lista por unidade, `POS_PRICE_LISTS`); testado com a BD do Palace (1148 artigos)
 - [ ] Configurar `POS_CATALOG=on` e a lista de preços em cada unidade do Palace (Beach: confirmar se é "Preco 2")
+- [x] Talões na impressora do terminal (MIRAY/NYX): pedido para o bar, consumo e carregamento, com logotipo; impressão directa sem o ecrã do Android
 - [ ] Testar com pulseiras NFC reais (tipo de chip, distância de leitura)
 - [ ] Confirmar com o contabilista a facturação (vendas fora do Winrest não emitem factura certificada)
 - [ ] Pedidos de comida com pulseira no ecrã de cozinha

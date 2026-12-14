@@ -87,6 +87,9 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
                 runOnUiThread(() -> onCameraRequest(req));
             }
         });
+        // impressora térmica integrada: a página imprime os talões sem o ecrã de "Imprimir"
+        NyxPrinter printer = new NyxPrinter();
+        if (printer.bind(this)) web.addJavascriptInterface(printer, "RestoGestPrinter");
         setContentView(web);
 
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)

@@ -272,6 +272,16 @@ async function postSale(auth: AuthContext, tx: WristbandTx) {
   }
 }
 
+/** Nº do pedido no talão do bar: consumos do dia na unidade até este (inclusive). */
+const orderNo = (auth: AuthContext, tx: WristbandTx) =>
+  auth.db.wristbandTx.count({
+    where: {
+      unitId: tx.unitId,
+      type: 'CHARGE',
+      createdAt: { gte: zonedMidnight(todayLocal(tx.createdAt)), lte: tx.createdAt },
+    },
+  });
+
 /** Consumo: desconta o saldo (nunca fica negativo) e lança a venda. */
 export async function charge(auth: AuthContext, code: string, input: z.infer<typeof chargeSchema>) {
   assertUnitAccess(auth, input.unitId);
@@ -279,7 +289,11 @@ export async function charge(auth: AuthContext, code: string, input: z.infer<typ
   if (repeated) {
     // pedido repetido (rede): não cobra outra vez; volta a tentar lançar a venda se tiver falhado
     await postSale(auth, repeated);
-    return { tx: repeated, wristband: await getWristband(auth, code) };
+    return {
+      tx: repeated,
+      orderNo: await orderNo(auth, repeated),
+      wristband: await getWristband(auth, code),
+    };
   }
   const w = await find(auth, code);
   assertActive(w);
@@ -329,7 +343,7 @@ export async function charge(auth: AuthContext, code: string, input: z.infer<typ
     throw e;
   }
   await postSale(auth, tx);
-  return { tx, wristband: await getWristband(auth, code) };
+  return { tx, orderNo: await orderNo(auth, tx), wristband: await getWristband(auth, code) };
 }
 
 /** Anula um consumo: devolve o saldo e estorna a venda (receita e stock). */

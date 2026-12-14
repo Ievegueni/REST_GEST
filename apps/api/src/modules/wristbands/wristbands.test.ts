@@ -110,6 +110,7 @@ describe('pulseiras', () => {
     const [a] = codes as [string];
     const res = await sell(a, 2);
     expect(res.statusCode).toBe(200);
+    expect(res.json().data.orderNo).toBe(1); // 1º pedido do dia na unidade
     expect(await balance(a)).toBe(5000 - 2280);
     expect(await stock()).toBe(46);
     expect(await revenue()).toBe(2000); // 2280 / 1,14

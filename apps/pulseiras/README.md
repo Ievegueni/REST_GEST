@@ -35,6 +35,19 @@ Voltar: mudar o servidor ou sair.
 
 Teste por cabo: `adb reverse tcp:5173 tcp:5173` e servidor `http://localhost:5173` (http só é aceite em localhost).
 
+## Impressora (talões)
+Nos terminais com impressora térmica integrada e o serviço **NYX** (`net.nyx.printerservice`, ex.: MIRAY):
+- Cobrar → sai o **PEDIDO** (para o bar: nº do dia, artigos em letra grande, nome do cliente) e o
+  talão de **CONSUMO** do cliente (artigos, total, saldo). Caixa → talão de **CARREGAMENTO**.
+  Botões para reimprimir no fim de cada operação.
+- O logotipo do topo é o de Definições → Empresa (convertido a preto e branco).
+- A app imprime sem o ecrã "Imprimir" do Android: `NyxPrinter.java` chama o serviço directamente
+  (transacção 11 = printBitmap). Cada talão vai numa só imagem de 384 pontos (58 mm), sem avanço
+  no fim — partir em fatias ou avançar papel fazia a impressora recolher o fim do talão.
+- Ao imprimir com o cabo USB ligado ao computador, o MIRAY perde a ligação USB (o motor da impressora);
+  não afecta o uso normal.
+- Sem o serviço NYX (outro modelo), os botões abrem a impressão normal do Android.
+
 ## Notas
 - Sem rede não se cobra: a página mostra o erro e o pedido pode ser repetido sem cobrar duas vezes.
 - Pulseiras NFC: na primeira leitura na Caixa aparece "Pulseira nova: registar". O número do chip não é secreto (há chips que o copiam); para mais segurança usar QR com código aleatório.

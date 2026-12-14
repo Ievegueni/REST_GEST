@@ -4,6 +4,7 @@ import {
   ArrowUpFromLine,
   Minus,
   Plus,
+  Printer,
   QrCode,
   ShoppingBag,
   Wallet,
@@ -23,7 +24,7 @@ import {
   tdCls,
   thCls,
 } from '../../components/ui';
-import { useCan } from '../../features/session';
+import { useCan, useSession } from '../../features/session';
 import { t, type TKey } from '../../i18n';
 import { api, apiDownload, ApiError } from '../../lib/api';
 import { formatDateTime, formatMoney } from '../../lib/format';
@@ -31,6 +32,7 @@ import { useApi } from '../../lib/useApi';
 import { today } from '../hr/types';
 import { UnitSelect, useUnitChoice } from '../hr/UnitSelect';
 import { Scanner } from './Scanner';
+import { canAutoPrint, printCharge, printOrder, printTopup } from './receipt';
 
 type Status = 'FREE' | 'ACTIVE' | 'BLOCKED';
 type TxType = 'TOPUP' | 'CHARGE' | 'VOID' | 'REFUND' | 'TRANSFER';
@@ -103,6 +105,26 @@ export function WristbandsPage() {
   );
 }
 
+/** Dados comuns dos talões (empresa, logotipo, unidade, quem atende). */
+function useReceiptInfo(unitId: string) {
+  const { session } = useSession();
+  return {
+    tenant: session?.tenant.name ?? '',
+    logoUrl: session?.tenant.logoUrl ?? null,
+    unit: session?.units.find((u) => u.id === unitId)?.name ?? '',
+    operator: session?.user.name ?? '',
+  };
+}
+
+type Sale = {
+  orderNo: number;
+  at: string;
+  band: { code: string; holderName: string | null };
+  items: { name: string; qty: number; price: number }[];
+  total: number;
+  balance: number;
+};
+
 /** Lê uma pulseira e guarda-a; `reset` volta ao leitor. */
 function useBand() {
   const [band, setBand] = useState<Wristband | null>(null);
@@ -159,6 +181,18 @@ export function ChargeTab({ unitId }: { unitId: string }) {
   const [search, setSearch] = useState('');
   const [done, setDone] = useState('');
   const [busy, setBusy] = useState(false);
+  const info = useReceiptInfo(unitId);
+  const [sale, setSale] = useState<Sale | null>(null);
+  const [printError, setPrintError] = useState('');
+  const printSale = async (s: Sale, what: 'order' | 'receipt' | 'both') => {
+    setPrintError('');
+    try {
+      if (what !== 'receipt') await printOrder({ ...info, ...s, holderName: s.band.holderName });
+      if (what !== 'order') await printCharge({ ...info, ...s });
+    } catch (e) {
+      setPrintError(t('wb.print.error', { msg: (e as Error).message }));
+    }
+  };
 
   const add = (id: string, n: number) =>
     setCart((c) => {
@@ -203,6 +237,25 @@ export function ChargeTab({ unitId }: { unitId: string }) {
           <button className={buttonCls} onClick={next}>
             {t('wb.next')}
           </button>
+          {sale && (
+            <div className="flex w-full gap-2">
+              <button
+                className={`${secondaryCls} flex-1 py-3`}
+                onClick={() => printSale(sale, 'order')}
+              >
+                <Printer className="size-5" />
+                {t('wb.print.order')}
+              </button>
+              <button
+                className={`${secondaryCls} flex-1 py-3`}
+                onClick={() => printSale(sale, 'receipt')}
+              >
+                <Printer className="size-5" />
+                {t('wb.print.receipt')}
+              </button>
+            </div>
+          )}
+          {printError && <p className="w-full text-sm text-red-600">{printError}</p>}
         </div>
       )}
       {band.status === 'ACTIVE' && !done && (
@@ -276,16 +329,17 @@ export function ChargeTab({ unitId }: { unitId: string }) {
                   setBusy(true);
                   setError('');
                   try {
-                    const r = await api<{ wristband: Wristband }>(
-                      `/wristbands/${band.code}/charge`,
-                      {
-                        body: {
-                          unitId,
-                          clientRef: ref,
-                          items: lines.map((l) => ({ id: l.item.id, qty: l.qty })),
-                        },
+                    const r = await api<{
+                      wristband: Wristband;
+                      orderNo: number;
+                      tx: { createdAt: string; items: Sale['items'] };
+                    }>(`/wristbands/${band.code}/charge`, {
+                      body: {
+                        unitId,
+                        clientRef: ref,
+                        items: lines.map((l) => ({ id: l.item.id, qty: l.qty })),
                       },
-                    );
+                    });
                     setBand(r.wristband);
                     setDone(
                       t('wb.charged', {
@@ -295,6 +349,17 @@ export function ChargeTab({ unitId }: { unitId: string }) {
                     );
                     setCart({});
                     setRef(newRef());
+                    const s: Sale = {
+                      orderNo: r.orderNo,
+                      at: r.tx.createdAt,
+                      band: { code: r.wristband.code, holderName: r.wristband.holderName },
+                      items: r.tx.items,
+                      total,
+                      balance: r.wristband.balance,
+                    };
+                    setSale(s);
+                    // no terminal sai logo o pedido (para o bar) e o talão do cliente
+                    if (canAutoPrint()) void printSale(s, 'both');
                   } catch (e) {
                     setError((e as Error).message); // mesma ref: repetir não cobra duas vezes
                   } finally {
@@ -323,11 +388,38 @@ export function DeskTab({ unitId }: { unitId: string }) {
   const [busy, setBusy] = useState(false);
   const methodId = form.methodId || methods[0]?.id || '';
 
-  const run = async (path: string, body: object) => {
+  const info = useReceiptInfo(unitId);
+  const [topupSlip, setTopupSlip] = useState<Parameters<typeof printTopup>[0] | null>(null);
+  const [printError, setPrintError] = useState('');
+  const printSlip = async (slip: Parameters<typeof printTopup>[0]) => {
+    setPrintError('');
+    try {
+      await printTopup(slip);
+    } catch (e) {
+      setPrintError(t('wb.print.error', { msg: (e as Error).message }));
+    }
+  };
+  /** carregamento feito: guarda o talão e, no terminal, imprime-o logo */
+  const afterTopup = (amount: number) => (b: Wristband) => {
+    const slip = {
+      ...info,
+      at: new Date().toISOString(),
+      band: { code: b.code, holderName: b.holderName },
+      amount,
+      method: methods.find((m) => m.id === methodId)?.name ?? '',
+      balance: b.balance,
+    };
+    setTopupSlip(slip);
+    if (canAutoPrint()) void printSlip(slip);
+  };
+
+  const run = async (path: string, body: object, after?: (b: Wristband) => void) => {
     setBusy(true);
     setError('');
     try {
-      setBand(await api<Wristband>(`/wristbands${path}`, { body: { unitId, ...body } }));
+      const b = await api<Wristband>(`/wristbands${path}`, { body: { unitId, ...body } });
+      setBand(b);
+      after?.(b);
       setForm({ holderName: '', phone: '', amount: '', methodId: form.methodId });
       setTransferring(false);
     } catch (e) {
@@ -403,6 +495,13 @@ export function DeskTab({ unitId }: { unitId: string }) {
     <div className="space-y-4">
       <BandCard band={band} onReset={reset} />
       <ErrorBox>{error}</ErrorBox>
+      {topupSlip && topupSlip.band.code === band.code && (
+        <button className={`${secondaryCls} w-full py-3`} onClick={() => printSlip(topupSlip)}>
+          <Printer className="size-5" />
+          {t('wb.print.topup', { amount: formatMoney(topupSlip.amount) })}
+        </button>
+      )}
+      {printError && <p className="text-sm text-red-600">{printError}</p>}
       {band.status === 'BLOCKED' && <ErrorBox>{t('wb.blocked')}</ErrorBox>}
 
       {band.status === 'FREE' && (
@@ -432,11 +531,15 @@ export function DeskTab({ unitId }: { unitId: string }) {
             className={buttonCls}
             disabled={busy}
             onClick={() =>
-              run(`/${band.code}/activate`, {
-                holderName: form.holderName,
-                phone: form.phone,
-                ...(amount > 0 && { amount, paymentMethodId: methodId }),
-              })
+              run(
+                `/${band.code}/activate`,
+                {
+                  holderName: form.holderName,
+                  phone: form.phone,
+                  ...(amount > 0 && { amount, paymentMethodId: methodId }),
+                },
+                amount > 0 ? afterTopup(amount) : undefined,
+              )
             }
           >
             {t('wb.activate')}
@@ -454,7 +557,13 @@ export function DeskTab({ unitId }: { unitId: string }) {
             <button
               className={buttonCls}
               disabled={busy || amount <= 0}
-              onClick={() => run(`/${band.code}/topup`, { amount, paymentMethodId: methodId })}
+              onClick={() =>
+                run(
+                  `/${band.code}/topup`,
+                  { amount, paymentMethodId: methodId },
+                  afterTopup(amount),
+                )
+              }
             >
               <ArrowDownToLine className="size-4" />
               {t('wb.topup')}
