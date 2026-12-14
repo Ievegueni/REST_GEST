@@ -995,6 +995,7 @@ export const ptAO = {
   'wb.subtitle': 'Saldo pré-pago: ler a pulseira, cobrar, carregar e reembolsar',
   'wb.tab.charge': 'Cobrar',
   'wb.tab.desk': 'Caixa',
+  'wb.tab.prices': 'Artigos',
   'wb.tab.bands': 'Pulseiras',
   'wb.tab.txs': 'Movimentos',
   'wb.scan': 'Ler pulseira',

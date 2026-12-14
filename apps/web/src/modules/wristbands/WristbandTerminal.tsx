@@ -4,6 +4,8 @@ import { buttonCls, ErrorBox, inputCls, secondaryCls } from '../../components/ui
 import { useCan, useFeature, useSession } from '../../features/session';
 import { t } from '../../i18n';
 import { api, ApiError } from '../../lib/api';
+import { formatMoney } from '../../lib/format';
+import { useApi } from '../../lib/useApi';
 import { ChargeTab, DeskTab } from './WristbandsPage';
 
 /**
@@ -328,9 +330,10 @@ function Working({ unit, theme }: { unit: { id: string; name: string } | null; t
   const enabled = useFeature('wristbands');
   const canCharge = useCan('wristbands.charge');
   const canManage = useCan('wristbands.manage');
-  const [tab, setTab] = useState<'charge' | 'desk'>('charge');
+  const [tab, setTab] = useState<'charge' | 'prices' | 'desk'>('charge');
   const tabs = [
     ...(canCharge ? (['charge'] as const) : []),
+    ...(canCharge ? (['prices'] as const) : []),
     ...(canManage ? (['desk'] as const) : []),
   ];
   const current = tabs.includes(tab) ? tab : tabs[0];
@@ -369,10 +372,44 @@ function Working({ unit, theme }: { unit: { id: string; name: string } | null; t
           <ErrorBox>{t('wb.noAccess')}</ErrorBox>
         ) : !unitId ? null : current === 'charge' ? (
           <ChargeTab key={unitId} unitId={unitId} />
+        ) : current === 'prices' ? (
+          <PriceList />
         ) : (
           <DeskTab key={unitId} unitId={unitId} />
         )}
       </main>
     </Screen>
+  );
+}
+
+/** Consulta rápida de preços, sem ler pulseira (o cliente pergunta antes de pedir). */
+function PriceList() {
+  const { data, error } =
+    useApi<{ id: string; code: string; name: string; salePrice: number }[]>('/wristbands/menu');
+  const [search, setSearch] = useState('');
+  const q = search.trim().toLowerCase();
+  const shown = (data ?? []).filter(
+    (m) => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q),
+  );
+  return (
+    <div className="space-y-3">
+      <input
+        className={`${inputCls} py-3 text-base`}
+        placeholder={t('common.search')}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      <ErrorBox>{error}</ErrorBox>
+      <ul className="divide-y rounded-xl border bg-white">
+        {shown.map((m) => (
+          <li key={m.id} className="flex items-center gap-3 px-4 py-3.5 text-lg">
+            <span className="flex-1">{m.name}</span>
+            <span className="font-semibold whitespace-nowrap tabular-nums">
+              {formatMoney(m.salePrice)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
