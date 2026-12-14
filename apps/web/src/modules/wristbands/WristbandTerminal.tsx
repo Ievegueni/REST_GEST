@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft, Delete, UserRound, Users } from 'lucide-react';
+import { ArrowLeft, Delete, Moon, Sun, UserRound, Users } from 'lucide-react';
 import { buttonCls, ErrorBox, inputCls, secondaryCls } from '../../components/ui';
 import { useCan, useFeature, useSession } from '../../features/session';
 import { t } from '../../i18n';
@@ -33,7 +33,57 @@ const saveKey = (k: string) => {
 };
 const keyHeader = (k: string) => ({ 'x-terminal-key': k });
 
+/** Tema do terminal (escuro por defeito, para o sol); a escolha fica neste telemóvel. */
+const THEME = 'restgest.terminalTheme';
+function useDark() {
+  const [dark, setDark] = useState(() => {
+    try {
+      return localStorage.getItem(THEME) !== 'light';
+    } catch {
+      return true;
+    }
+  });
+  const toggle = () =>
+    setDark((d) => {
+      try {
+        localStorage.setItem(THEME, d ? 'light' : 'dark');
+      } catch {
+        /* sem armazenamento: vale até fechar a app */
+      }
+      return !d;
+    });
+  return { dark, toggle };
+}
+
+function ThemeButton({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
+  return (
+    <button
+      className={`${secondaryCls} size-12 shrink-0 p-0`}
+      aria-label={dark ? t('wb.term.light') : t('wb.term.dark')}
+      onClick={onToggle}
+    >
+      {dark ? <Sun className="size-6" /> : <Moon className="size-6" />}
+    </button>
+  );
+}
+
 export function WristbandTerminal() {
+  const { dark, toggle } = useDark();
+  const { content, working } = useTerminalContent(dark, toggle);
+  return (
+    <div className={dark ? 'terminal-dark' : ''}>
+      {content}
+      {/* no ecrã de trabalho o botão fica no cabeçalho */}
+      {!working && (
+        <div className="fixed top-3 right-3 z-30">
+          <ThemeButton dark={dark} onToggle={toggle} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useTerminalContent(dark: boolean, toggleTheme: () => void) {
   const { session, loading } = useSession();
   const [key, setKey] = useState(readKey);
   const [info, setInfo] = useState<TerminalInfo | null>(null);
@@ -63,25 +113,41 @@ export function WristbandTerminal() {
     if (key) void loadInfo(key);
   }, [key, loadInfo]);
 
-  if (loading) return <Screen />;
+  if (loading) return { content: <Screen />, working: false };
   if (!key)
-    return (
-      <Pair
-        onPair={async (k) => {
-          if (!(await loadInfo(k))) return;
-          saveKey(k);
-          setKey(k);
-        }}
-        error={error}
-      />
-    );
+    return {
+      working: false,
+      content: (
+        <Pair
+          onPair={async (k) => {
+            if (!(await loadInfo(k))) return;
+            saveKey(k);
+            setKey(k);
+          }}
+          error={error}
+        />
+      ),
+    };
   if (!session)
-    return <UserPick info={info} error={error} terminalKey={key} onRefresh={() => loadInfo(key)} />;
-  return <Working unit={info?.unit ?? null} />;
+    return {
+      working: false,
+      content: (
+        <UserPick info={info} error={error} terminalKey={key} onRefresh={() => loadInfo(key)} />
+      ),
+    };
+  return {
+    working: true,
+    content: (
+      <Working
+        unit={info?.unit ?? null}
+        theme={<ThemeButton dark={dark} onToggle={toggleTheme} />}
+      />
+    ),
+  };
 }
 
 function Screen({ children }: { children?: ReactNode }) {
-  return <div className="terminal-dark min-h-dvh bg-gray-50">{children}</div>;
+  return <div className="min-h-dvh bg-gray-50">{children}</div>;
 }
 
 /** Primeira vez: chave do terminal desta unidade (o gerente gera-a no RestoGest). */
@@ -257,7 +323,7 @@ function PinPad({
 }
 
 /** Terminal a trabalhar: unidade fixa (a do terminal), Cobrar e Caixa conforme o perfil. */
-function Working({ unit }: { unit: { id: string; name: string } | null }) {
+function Working({ unit, theme }: { unit: { id: string; name: string } | null; theme: ReactNode }) {
   const { session, logout } = useSession();
   const enabled = useFeature('wristbands');
   const canCharge = useCan('wristbands.charge');
@@ -277,6 +343,7 @@ function Working({ unit }: { unit: { id: string; name: string } | null }) {
           <div className="truncate font-semibold">{session?.user.name}</div>
           <div className="truncate text-xs text-gray-500">{unit?.name}</div>
         </div>
+        {theme}
         <button className={secondaryCls} onClick={logout}>
           <Users className="size-4" />
           {t('wb.term.switchUser')}

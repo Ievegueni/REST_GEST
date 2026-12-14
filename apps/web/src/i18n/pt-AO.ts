@@ -1072,6 +1072,8 @@ export const ptAO = {
   'wb.term.enterPin': 'Introduza o PIN',
   'wb.term.erase': 'Apagar',
   'wb.term.switchUser': 'Trocar utilizador',
+  'wb.term.light': 'Tema claro',
+  'wb.term.dark': 'Tema escuro',
   'wb.terminals': 'Terminais (app Pulseiras)',
   'wb.terminalsHint':
     'Gere a chave e escreva-a no terminal (uma vez). Gerar outra desliga os terminais dessa unidade. Cada utilizador entra com o PIN definido em Utilizadores.',
