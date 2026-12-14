@@ -200,6 +200,15 @@ describe('pulseiras', () => {
     expect(of(ids.tpa)).toBe(3000);
   });
 
+  it('pulseira NFC: regista o número do chip na primeira leitura', async () => {
+    const uid = '04A1B2C3D4E5F6';
+    expect((await api('GET', `/api/wristbands/${uid}`)).statusCode).toBe(404);
+    const res = await post(`/${uid}/register`, {});
+    expect(res.statusCode).toBe(201);
+    expect(res.json().data).toMatchObject({ code: uid, status: 'FREE' });
+    expect((await post(`/${uid}/register`, {})).statusCode).toBe(409);
+  });
+
   it('isolamento: outro tenant não vê nem cobra as pulseiras', async () => {
     const [, b] = codes as [string, string];
     expect((await other('GET', `/api/wristbands/${b}`)).statusCode).toBe(404);

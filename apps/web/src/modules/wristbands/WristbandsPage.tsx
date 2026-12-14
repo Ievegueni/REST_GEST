@@ -25,7 +25,7 @@ import {
 } from '../../components/ui';
 import { useCan } from '../../features/session';
 import { t, type TKey } from '../../i18n';
-import { api, apiDownload } from '../../lib/api';
+import { api, apiDownload, ApiError } from '../../lib/api';
 import { formatDateTime, formatMoney } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
 import { today } from '../hr/types';
@@ -106,19 +106,24 @@ export function WristbandsPage() {
 function useBand() {
   const [band, setBand] = useState<Wristband | null>(null);
   const [error, setError] = useState('');
+  /** código lido que não está registado (pulseira NFC nova) */
+  const [unknown, setUnknown] = useState('');
   const onCode = useCallback(async (code: string) => {
     setError('');
+    setUnknown('');
     try {
       setBand(await api<Wristband>(`/wristbands/${code}`));
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) setUnknown(code);
       setError((e as Error).message);
     }
   }, []);
   const reset = () => {
     setBand(null);
     setError('');
+    setUnknown('');
   };
-  return { band, setBand, error, setError, onCode, reset };
+  return { band, setBand, error, setError, unknown, onCode, reset };
 }
 
 function BandCard({ band, onReset }: { band: Wristband; onReset: () => void }) {
@@ -145,7 +150,7 @@ function BandCard({ band, onReset }: { band: Wristband; onReset: () => void }) {
 
 // ---------- Cobrar (bar / restaurante)
 
-function ChargeTab({ unitId }: { unitId: string }) {
+export function ChargeTab({ unitId }: { unitId: string }) {
   const { band, setBand, error, setError, onCode, reset } = useBand();
   const { data: menu } = useApi<MenuItem[]>('/wristbands/menu');
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -297,8 +302,8 @@ function ChargeTab({ unitId }: { unitId: string }) {
 
 // ---------- Caixa (activar, carregar, reembolsar, transferir, anular)
 
-function DeskTab({ unitId }: { unitId: string }) {
-  const { band, setBand, error, setError, onCode, reset } = useBand();
+export function DeskTab({ unitId }: { unitId: string }) {
+  const { band, setBand, error, setError, unknown, onCode, reset } = useBand();
   const { data: allMethods } = useApi<PaymentMethod[]>('/payment-methods');
   const methods = (allMethods ?? []).filter((m) => m.active);
   const [form, setForm] = useState({ holderName: '', phone: '', amount: '', methodId: '' });
@@ -327,10 +332,28 @@ function DeskTab({ unitId }: { unitId: string }) {
 
   if (!band)
     return (
-      <>
+      <div className="space-y-3">
         <ErrorBox>{error}</ErrorBox>
+        {unknown && (
+          <button
+            className={`${buttonCls} w-full py-3`}
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                setBand(await api<Wristband>(`/wristbands/${unknown}/register`, { body: {} }));
+              } catch (e) {
+                setError((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {t('wb.register', { code: unknown })}
+          </button>
+        )}
         <Scanner onCode={onCode} />
-      </>
+      </div>
     );
 
   const methodSelect = (

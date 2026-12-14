@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.nfc.NfcAdapter;
+import android.nfc.Tag;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,17 +23,22 @@ import android.webkit.WebViewClient;
 import android.widget.EditText;
 
 /**
- * Pulseiras no telemóvel do bar/caixa: WebView em ecrã inteiro no /pulseiras, com a câmara
- * autorizada para ler o QR das pulseiras. Voltar navega para trás; na primeira página pergunta
- * se quer mudar o endereço ou sair.
+ * Terminal das pulseiras: WebView em ecrã inteiro só no /terminal-pulseiras do servidor configurado
+ * (sem menu nem resto da plataforma). Lê pulseiras NFC (número do chip) e entrega-o à página no
+ * evento "wristband-scan"; a câmara (QR) só é autorizada para o próprio servidor.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements NfcAdapter.ReaderCallback {
     private static final String PREFS = "pulseiras";
-    private static final String KEY_URL = "url";
+    private static final String KEY_SERVER = "server";
+    private static final String PATH = "/terminal-pulseiras";
     private static final long RETRY_MS = 10_000;
     private static final int CAMERA_REQUEST = 1;
+    private static final int NFC_FLAGS = NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B
+            | NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V
+            | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK | NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS;
 
     private WebView web;
+    private NfcAdapter nfc;
     private final Handler handler = new Handler(Looper.getMainLooper());
     /** pedido de câmara da página à espera da autorização do Android */
     private PermissionRequest pending;
@@ -40,15 +47,24 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        nfc = NfcAdapter.getDefaultAdapter(this);
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false); // vídeo da câmara arranca sozinho
+        // a página sabe que está na app (mostra o aviso NFC e liga a câmara só a pedido)
+        s.setUserAgentString(s.getUserAgentString() + " RestoGestPulseiras/" + BuildConfig.VERSION_NAME);
         CookieManager.getInstance().setAcceptCookie(true);
         web.clearCache(true); // depois de um deploy abre sempre a versão nova
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                // nunca sai do servidor configurado
+                return !sameOrigin(req.getUrl(), Uri.parse(server()));
+            }
+
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
                 // telemóvel sem rede (wifi da praia): tenta outra vez
@@ -70,13 +86,36 @@ public class MainActivity extends Activity {
 
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[] {Manifest.permission.CAMERA}, CAMERA_REQUEST);
-        if (url().isEmpty()) askUrl();
+        if (server().isEmpty()) askServer();
         else load();
     }
 
-    /** Só a câmara e só para o endereço configurado (nunca para outras páginas). */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (nfc != null) nfc.enableReaderMode(this, this, NFC_FLAGS, null);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (nfc != null) nfc.disableReaderMode(this);
+    }
+
+    /** Pulseira NFC encostada: o número do chip (hex) é o código da pulseira. */
+    @Override
+    public void onTagDiscovered(Tag tag) {
+        StringBuilder hex = new StringBuilder();
+        for (byte b : tag.getId()) hex.append(String.format("%02X", b));
+        String code = hex.toString();
+        runOnUiThread(() -> web.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('wristband-scan',{detail:'" + code + "'}))",
+                null));
+    }
+
+    /** Só a câmara e só para o servidor configurado (nunca para outras páginas). */
     private void onCameraRequest(PermissionRequest req) {
-        boolean ownSite = sameOrigin(req.getOrigin(), Uri.parse(url()));
+        boolean ownSite = sameOrigin(req.getOrigin(), Uri.parse(server()));
         boolean video = false;
         for (String r : req.getResources())
             if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) video = true;
@@ -108,27 +147,32 @@ public class MainActivity extends Activity {
         pending = null;
     }
 
-    private String url() {
-        return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_URL, "");
+    /** Servidor (esquema + domínio + porta), ex.: https://restgest.ao */
+    private String server() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_SERVER, "");
     }
 
     private void load() {
         handler.removeCallbacksAndMessages(null);
-        if (!url().isEmpty()) web.loadUrl(url());
+        if (!server().isEmpty()) web.loadUrl(server() + PATH);
     }
 
-    private void askUrl() {
+    private void askServer() {
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setHint(R.string.url_hint);
-        input.setText(url());
+        input.setText(server());
         new AlertDialog.Builder(this)
                 .setTitle(R.string.url_title)
                 .setView(input)
                 .setPositiveButton(R.string.save, (d, w) -> {
                     String u = input.getText().toString().trim();
                     if (!u.isEmpty() && !u.contains("://")) u = "https://" + u;
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_URL, u).apply();
+                    Uri p = Uri.parse(u);
+                    // só o servidor: o caminho é sempre o do terminal
+                    String origin = p.getHost() == null ? ""
+                            : p.getScheme() + "://" + p.getHost() + (p.getPort() > 0 ? ":" + p.getPort() : "");
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_SERVER, origin).apply();
                     load();
                 })
                 .show();
@@ -136,14 +180,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) {
-            web.goBack();
-            return;
-        }
         new AlertDialog.Builder(this)
                 .setItems(new CharSequence[] {getString(R.string.change_url), getString(R.string.exit)},
                         (d, which) -> {
-                            if (which == 0) askUrl();
+                            if (which == 0) askServer();
                             else finish();
                         })
                 .setNegativeButton(R.string.cancel, null)

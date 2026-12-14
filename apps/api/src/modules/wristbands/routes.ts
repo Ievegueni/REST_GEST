@@ -21,6 +21,7 @@ import {
   activate,
   charge,
   createBatch,
+  register,
   getWristband,
   listTxs,
   listWristbands,
@@ -90,6 +91,9 @@ export async function wristbandRoutes(app: FastifyInstance) {
   app.post('/wristbands/:code/charge', charging, async (req) => ({
     data: await charge(req.auth, code(req.params), chargeSchema.parse(req.body)),
   }));
+  app.post('/wristbands/:code/register', manage, async (req, reply) =>
+    reply.status(201).send({ data: await register(req.auth, code(req.params), req.ip) }),
+  );
   app.post('/wristbands/:code/activate', manage, async (req) => ({
     data: await activate(req.auth, code(req.params), activateSchema.parse(req.body), req.ip),
   }));

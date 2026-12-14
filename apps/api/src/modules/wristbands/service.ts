@@ -389,6 +389,15 @@ export async function transfer(
   return getWristband(auth, to.code);
 }
 
+/** Pulseira NFC: o código é o número do chip (vem de fábrica), regista-se na primeira leitura. */
+export async function register(auth: AuthContext, code: string, ip?: string) {
+  if (await auth.db.wristband.findFirst({ where: { code } }))
+    throw new AppError('CONFLICT', 'Pulseira já registada');
+  const w = await auth.db.wristband.create({ data: { code } });
+  await log(auth, 'register', w, {}, ip);
+  return getWristband(auth, code);
+}
+
 /** Lote de pulseiras novas (livres) com códigos aleatórios, para imprimir os QR. */
 export async function createBatch(auth: AuthContext, count: number, ip?: string) {
   const codes = Array.from({ length: count }, newCode);

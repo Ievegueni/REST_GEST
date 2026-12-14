@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff } from 'lucide-react';
+import { Camera, CameraOff, Nfc } from 'lucide-react';
 import { buttonCls, inputCls, secondaryCls } from '../../components/ui';
 import { t } from '../../i18n';
 
@@ -7,15 +7,29 @@ import { t } from '../../i18n';
 const clean = (s: string) => s.toUpperCase().replace(/[^0-9A-Z]/g, '');
 const SCAN_MS = 200;
 
+/** Dentro da app Android (apps/pulseiras): lê NFC e entrega o número do chip num evento. */
+export const IN_APP = navigator.userAgent.includes('RestoGestPulseiras');
+export const NFC_EVENT = 'wristband-scan';
+
 /**
- * Lê o código da pulseira: câmara (QR, jsQR carregado só aqui), ou campo de texto
- * (escrito à mão ou por um leitor USB/Bluetooth, que "escreve" o código e carrega Enter).
+ * Lê o código da pulseira: NFC (só na app), câmara (QR, jsQR carregado só aqui), ou campo de
+ * texto (escrito à mão ou por um leitor USB/Bluetooth, que "escreve" o código e carrega Enter).
  */
 export function Scanner({ onCode, label }: { onCode: (code: string) => void; label?: string }) {
-  const [camera, setCamera] = useState(true);
+  // na app a câmara só liga a pedido (bateria): o NFC lê sozinho
+  const [camera, setCamera] = useState(!IN_APP);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
   const video = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const onNfc = (e: Event) => {
+      const code = clean(String((e as CustomEvent).detail ?? ''));
+      if (code) onCode(code);
+    };
+    window.addEventListener(NFC_EVENT, onNfc);
+    return () => window.removeEventListener(NFC_EVENT, onNfc);
+  }, [onCode]);
 
   useEffect(() => {
     if (!camera) return;
@@ -63,7 +77,19 @@ export function Scanner({ onCode, label }: { onCode: (code: string) => void; lab
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-500">{t('wb.scanHint')}</p>
+      {IN_APP && (
+        <div className="flex items-center gap-3 rounded-xl border-2 border-dashed border-brand-300 bg-brand-50 p-4 text-brand-800">
+          <Nfc className="size-8 shrink-0" />
+          <span className="font-medium">{t('wb.nfcHint')}</span>
+        </div>
+      )}
+      {IN_APP && !camera && (
+        <button className={`${secondaryCls} w-full py-3`} onClick={() => setCamera(true)}>
+          <Camera className="size-5" />
+          {t('wb.scanQr')}
+        </button>
+      )}
+      {!IN_APP && <p className="text-sm text-gray-500">{t('wb.scanHint')}</p>}
       {camera && !error && (
         <video
           ref={video}
@@ -92,17 +118,19 @@ export function Scanner({ onCode, label }: { onCode: (code: string) => void; lab
           onChange={(e) => setText(e.target.value)}
         />
         <button className={buttonCls}>OK</button>
-        <button
-          type="button"
-          className={secondaryCls}
-          aria-label={t('wb.camera')}
-          onClick={() => {
-            setError('');
-            setCamera(!camera);
-          }}
-        >
-          {camera ? <CameraOff className="size-4" /> : <Camera className="size-4" />}
-        </button>
+        {(camera || !IN_APP) && (
+          <button
+            type="button"
+            className={secondaryCls}
+            aria-label={t('wb.camera')}
+            onClick={() => {
+              setError('');
+              setCamera(!camera);
+            }}
+          >
+            {camera ? <CameraOff className="size-4" /> : <Camera className="size-4" />}
+          </button>
+        )}
       </form>
     </div>
   );

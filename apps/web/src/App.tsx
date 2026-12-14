@@ -81,6 +81,7 @@ import { KitchenPage } from './modules/kitchen/KitchenPage';
 import { KitchenSettingsPage } from './modules/kitchen/KitchenSettingsPage';
 import { WristbandsPage } from './modules/wristbands/WristbandsPage';
 import { WristbandSettingsPage } from './modules/wristbands/WristbandSettingsPage';
+import { WristbandTerminal } from './modules/wristbands/WristbandTerminal';
 
 const gate = (feature: Feature, el: ReactNode) => <FeatureGate feature={feature}>{el}</FeatureGate>;
 
@@ -92,6 +93,8 @@ export function App() {
       <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
       {/* ecrã de cozinha: ecrã inteiro, sem menu */}
       <Route path="/cozinha" element={<KitchenPage />} />
+      {/* terminal das pulseiras (app Android): só leitor e artigos, sem menu */}
+      <Route path="/terminal-pulseiras" element={<WristbandTerminal />} />
 
       <Route path="/admin" element={<AdminLayout />}>
         <Route index element={<AdminDashboardPage />} />
