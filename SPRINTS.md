@@ -176,6 +176,16 @@ Marcar `[x]` ao concluir. Cada sprint termina com testes a passar e deploy em st
 - [ ] SMS de confirmação/lembrete da reserva (Futurix)
 - [ ] Relatório de ocupação e no-shows
 
+### Pulseiras — saldo pré-pago (extra à parte, ver `PULSEIRAS.md`)
+- [x] Feature `wristbands` fora dos planos (override no Super Admin); permissões `wristbands.charge/manage`, perfil base Bar
+- [x] Pulseiras QR reutilizáveis: lotes com códigos aleatórios + PDF dos QR; activar, carregar, cobrar, anular, reembolsar, transferir
+- [x] Consumos nas vendas (sistema "Pulseiras"): receita sem IVA (taxa em Definições → Pulseiras), saída de stock pelas fichas, estorno na anulação
+- [x] Cobrança atómica (sem saldo negativo) e idempotente (`clientRef`); fecho de caixa soma carregamentos − reembolsos
+- [x] Ecrã `/pulseiras` (câmara com jsQR ou leitor USB/Bluetooth) e app Android `apps/pulseiras`
+- [ ] Confirmar com o contabilista a facturação (vendas fora do Winrest não emitem factura certificada)
+- [ ] Pedidos de comida com pulseira no ecrã de cozinha
+- [ ] Validade do saldo / cobrar sem rede (se o cliente pedir)
+
 ---
 
 ## FASE 3 — SaaS comercial

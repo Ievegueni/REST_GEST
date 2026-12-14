@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">RestoGest Pulseiras</string>
+    <string name="url_title">Endereço do RestoGest</string>
+    <string name="url_hint">https://dominio/pulseiras</string>
+    <string name="save">Guardar</string>
+    <string name="change_url">Mudar endereço</string>
+    <string name="exit">Sair</string>
+    <string name="cancel">Cancelar</string>
+</resources>

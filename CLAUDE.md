@@ -100,8 +100,9 @@ Mapa de features em `packages/shared/features.ts`:
 | `financial_results` | — | ✔ |
 | `ai_analyzer` | — | ✔ |
 | `kitchen_display` | — | ✔ |
+| `wristbands` (extra) | — | — |
 
-Features efectivas = mapa do plano + `featureOverrides`.
+Features efectivas = mapa do plano + `featureOverrides`. Extras (`ADDON_FEATURES`, ex.: `wristbands`) não estão em nenhum plano: ligam-se só por override.
 
 ### 5.2 Onde fica o botão
 - **Super Admin → Tenants → [tenant] → Plano**: selector STOCK / COMPLETO + toggles de override. É aqui que a COMUNICA controla o que cada cliente pagou.
@@ -291,6 +292,14 @@ Implementado com a **Anthropic API** (tool use). O modelo **nunca acede à BD di
 - Relatório **Tempos de cozinha** (`kitchen-times`): espera, preparação e total por prato e zona.
 - Perfil base **Cozinha** (`kitchen.manage`): entra directo no ecrã. O estado fica só no RestoGest (o agente só lê o POS).
 
+### 7.18 Pulseiras (extra à parte, feature `wristbands`)
+- Saldo pré-pago no servidor; a pulseira QR (reutilizável) só tem um código aleatório (lotes + PDF dos QR em `/pulseiras`). Plano completo em `PULSEIRAS.md`.
+- `Wristband` (FREE → ACTIVE → FREE no reembolso; BLOCKED quando o saldo passa para outra) e `WristbandTx` (livro imutável: TOPUP, CHARGE, VOID, REFUND, TRANSFER).
+- Cobrança atómica (`updateMany … balance >= total`) e idempotente (`clientRef` do telemóvel).
+- Consumos entram pelo circuito das vendas do agente POS (`ingestAgentSales`, sistema "Pulseiras"): receita sem IVA (`Tenant.wristbandVatPct`), `SALE_OUT` pelas fichas, anulação estornada. As sobreposições de importação comparam só o mesmo POS.
+- Fecho de caixa ("preencher do POS"): + carregamentos − reembolsos por meio de pagamento.
+- Perfis: **Bar** (`wristbands.charge`, entra directo no ecrã) e **Caixa** (+ `wristbands.manage`). App Android `apps/pulseiras` (WebView com câmara).
+
 ## 8. Modelo de dados (resumo)
 
 Entidades principais (todas com `id`, `tenantId`, `createdAt`, `updatedAt`, salvo indicação):
@@ -317,6 +326,7 @@ Entidades principais (todas com `id`, `tenantId`, `createdAt`, `updatedAt`, salv
 - `Payable`, `PayablePayment`
 - `AiRequest`, `AiReport`
 - `DiningTable`, `Reservation`, `PosDocument`, `PosPayment`, `KitchenTicket`, `KitchenItem`
+- `Wristband`, `WristbandTx`
 - `AuditLog`
 
 Índices obrigatórios: `(tenantId, ...)` em todas as consultas frequentes; `StockMovement (tenantId, productId, locationId, occurredAt)`.
