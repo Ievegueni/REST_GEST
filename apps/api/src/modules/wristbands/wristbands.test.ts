@@ -1,0 +1,220 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PERMISSIONS } from '@restgest/shared';
+import { buildApp } from '../../app';
+import { prisma, tenantDb } from '../../core/prisma';
+import { clientFor, createTestTenant, deleteTenants } from '../../test-utils';
+import { todayLocal } from '../reports/common';
+
+const app = await buildApp();
+let T: Awaited<ReturnType<typeof createTestTenant>>;
+let O: Awaited<ReturnType<typeof createTestTenant>>;
+let db: ReturnType<typeof tenantDb>;
+let api: Awaited<ReturnType<typeof clientFor>>;
+let other: Awaited<ReturnType<typeof clientFor>>;
+const ids = { gf: '', drinks: '', bar: '', beer: '', beerItem: '', nu: '', tpa: '' };
+let codes: string[] = [];
+let ref = 0;
+const DAY = todayLocal();
+
+const post = (url: string, body: object) => api('POST', `/api/wristbands${url}`, body);
+const sell = (code: string, qty = 1, clientRef = `ref-${++ref}-${Date.now()}`) =>
+  post(`/${code}/charge`, {
+    unitId: T.unit.id,
+    clientRef,
+    items: [{ saleItemId: ids.beerItem, qty }],
+  });
+const balance = async (code: string) =>
+  (await db.wristband.findFirstOrThrow({ where: { code } })).balance;
+const stock = async () =>
+  (
+    await db.stockBalance.findUnique({
+      where: { productId_locationId: { productId: ids.beer, locationId: ids.bar } },
+    })
+  )?.qty.toNumber();
+const revenue = async () =>
+  (await api('GET', `/api/financial/summary?from=${DAY}&to=${DAY}`)).json().data.total.revenue;
+
+beforeAll(async () => {
+  T = await createTestTenant({ name: 'Pul', perms: [...PERMISSIONS], plan: 'COMPLETO' });
+  O = await createTestTenant({ name: 'PulB', perms: [...PERMISSIONS], plan: 'COMPLETO' });
+  await prisma.tenant.updateMany({
+    where: { id: { in: [T.tenant.id, O.tenant.id] } },
+    data: { featureOverrides: { wristbands: true }, wristbandVatPct: 14 },
+  });
+  db = tenantDb(T.tenant.id);
+  api = await clientFor(app, T.email);
+  other = await clientFor(app, O.email);
+  ids.gf = (await db.measureUnit.create({ data: { name: 'gf', symbol: 'gf' } })).id;
+  ids.drinks = (await db.category.create({ data: { name: 'Bebidas' } })).id;
+  ids.bar = (await db.stockLocation.create({ data: { unitId: T.unit.id, name: 'Bar' } })).id;
+  ids.beer = (
+    await db.product.create({
+      data: { code: 'CERV', name: 'Cerveja', categoryId: ids.drinks, stockUnitId: ids.gf },
+    })
+  ).id;
+  await api('POST', '/api/stock/movements', {
+    locationId: ids.bar,
+    items: [{ productId: ids.beer, type: 'PURCHASE_IN', qty: 48, unitCost: 300 }],
+  });
+  ids.beerItem = (
+    await api('POST', '/api/sale-items', {
+      code: 'CERV',
+      name: 'Cerveja',
+      salePrice: 1140,
+      lines: [{ productId: ids.beer, qty: 1 }],
+    })
+  ).json().data.id;
+  await api('PUT', '/api/category-output-locations', [
+    { categoryId: ids.drinks, unitId: T.unit.id, locationId: ids.bar },
+  ]);
+  ids.nu = (
+    await api('POST', '/api/payment-methods', { name: 'Numerário', isCash: true, posCode: 'NU' })
+  ).json().data.id;
+  ids.tpa = (await api('POST', '/api/payment-methods', { name: 'TPA' })).json().data.id;
+  codes = (await post('/batch', { count: 4 })).json().data.codes;
+});
+
+afterAll(async () => {
+  await deleteTenants([T.tenant.id, O.tenant.id]);
+  await app.close();
+  await prisma.$disconnect();
+});
+
+describe('pulseiras', () => {
+  it('lote: códigos aleatórios de 10 caracteres, livres', async () => {
+    expect(codes).toHaveLength(4);
+    expect(new Set(codes).size).toBe(4);
+    for (const c of codes) expect(c).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/);
+    const pdf = await api('GET', `/api/wristbands/qr.pdf?codes=${codes.join(',')}`);
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+  });
+
+  it('activar com carregamento; sem activar não cobra', async () => {
+    const [a] = codes as [string];
+    expect((await sell(a)).statusCode).toBe(400);
+    const res = await post(`/${a}/activate`, {
+      unitId: T.unit.id,
+      holderName: 'Cliente A',
+      amount: 5000,
+      paymentMethodId: ids.nu,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({ status: 'ACTIVE', balance: 5000 });
+    // código lido em minúsculas também serve
+    expect((await api('GET', `/api/wristbands/${a.toLowerCase()}`)).json().data.balance).toBe(5000);
+    expect((await post(`/${a}/activate`, { unitId: T.unit.id })).statusCode).toBe(409);
+  });
+
+  it('consumo: desconta o saldo, receita sem IVA e saída de stock pela ficha', async () => {
+    const [a] = codes as [string];
+    const res = await sell(a, 2);
+    expect(res.statusCode).toBe(200);
+    expect(await balance(a)).toBe(5000 - 2280);
+    expect(await stock()).toBe(46);
+    expect(await revenue()).toBe(2000); // 2280 / 1,14
+  });
+
+  it('pedido repetido com o mesmo clientRef não cobra duas vezes', async () => {
+    const [a] = codes as [string];
+    const before = await balance(a);
+    const [r1, r2] = await Promise.all([sell(a, 1, 'dup-ref-1'), sell(a, 1, 'dup-ref-1')]);
+    expect([r1.statusCode, r2.statusCode]).toEqual([200, 200]);
+    expect(await balance(a)).toBe(before - 1140);
+    expect(await stock()).toBe(45);
+  });
+
+  it('saldo insuficiente; dois consumos em paralelo nunca deixam saldo negativo', async () => {
+    const [a] = codes as [string];
+    expect(await balance(a)).toBe(1580);
+    const res = await Promise.all([sell(a), sell(a)]);
+    expect(res.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+    expect(await balance(a)).toBe(440);
+    expect((await sell(a)).json().error.message).toMatch(/Saldo insuficiente/);
+  });
+
+  it('anular consumo devolve saldo, receita e stock', async () => {
+    const [a] = codes as [string];
+    const tx = await db.wristbandTx.findFirstOrThrow({
+      where: { type: 'CHARGE', voidedById: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    const s = await stock();
+    const rev = await revenue();
+    expect((await post(`/tx/${tx.id}/void`, { unitId: T.unit.id })).statusCode).toBe(200);
+    expect(await balance(a)).toBe(440 + 1140);
+    expect(await stock()).toBe(s! + 1);
+    expect(await revenue()).toBe(rev - 1000);
+    expect((await post(`/tx/${tx.id}/void`, { unitId: T.unit.id })).statusCode).toBe(409);
+  });
+
+  it('transferência: saldo e cliente passam para uma livre, a antiga fica bloqueada', async () => {
+    const [a, b] = codes as [string, string];
+    const res = await post(`/${a}/transfer`, { unitId: T.unit.id, toCode: b });
+    expect(res.json().data).toMatchObject({ code: b, balance: 1580, holderName: 'Cliente A' });
+    expect(await db.wristband.findFirstOrThrow({ where: { code: a } })).toMatchObject({
+      status: 'BLOCKED',
+      balance: 0,
+    });
+    expect((await sell(a)).statusCode).toBe(400);
+  });
+
+  it('reembolso: devolve o saldo e liberta a pulseira para outro cliente', async () => {
+    const [, b] = codes as [string, string];
+    expect((await post(`/${b}/refund`, { unitId: T.unit.id })).statusCode).toBe(400);
+    const res = await post(`/${b}/refund`, { unitId: T.unit.id, paymentMethodId: ids.nu });
+    expect(res.json().data).toMatchObject({ status: 'FREE', balance: 0, holderName: null });
+    // outro cliente
+    await post(`/${b}/activate`, {
+      unitId: T.unit.id,
+      holderName: 'Cliente B',
+      amount: 3000,
+      paymentMethodId: ids.tpa,
+    });
+    expect(await balance(b)).toBe(3000);
+  });
+
+  it('movimentos e resumo do dia', async () => {
+    const res = await api('GET', `/api/wristbands/txs?from=${DAY}&to=${DAY}`);
+    expect(res.json().data.summary).toEqual({
+      topups: 8000,
+      charges: 2280 + 1140 + 1140 - 1140,
+      refunds: 1580,
+      outstanding: 3000,
+      activeWristbands: 1,
+    });
+  });
+
+  it('fecho de caixa: carregamentos − reembolsos por meio de pagamento', async () => {
+    const s = (
+      await api('POST', '/api/cash-sessions', {
+        unitId: T.unit.id,
+        businessDate: DAY,
+        openingFloat: 0,
+      })
+    ).json().data;
+    const res = await api('POST', `/api/cash-sessions/${s.id}/pos-amounts`);
+    const amounts = res.json().data.amounts as { paymentMethodId: string; systemAmount: number }[];
+    const of = (id: string) => amounts.find((x) => x.paymentMethodId === id)?.systemAmount;
+    expect(of(ids.nu)).toBe(5000 - 1580);
+    expect(of(ids.tpa)).toBe(3000);
+  });
+
+  it('isolamento: outro tenant não vê nem cobra as pulseiras', async () => {
+    const [, b] = codes as [string, string];
+    expect((await other('GET', `/api/wristbands/${b}`)).statusCode).toBe(404);
+    const res = await other('POST', `/api/wristbands/${b}/charge`, {
+      unitId: O.unit.id,
+      clientRef: 'x-tenant-1',
+      items: [{ saleItemId: ids.beerItem, qty: 1 }],
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('sem o extra activo: 403 FEATURE_NOT_IN_PLAN', async () => {
+    await prisma.tenant.update({ where: { id: O.tenant.id }, data: { featureOverrides: {} } });
+    const res = await other('GET', '/api/wristbands/menu');
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('FEATURE_NOT_IN_PLAN');
+  });
+});

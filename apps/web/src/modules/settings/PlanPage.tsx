@@ -1,4 +1,4 @@
-import { FEATURES, PLAN_FEATURES } from '@restgest/shared';
+import { ADDON_FEATURES, FEATURES, PLAN_FEATURES } from '@restgest/shared';
 import { useSession } from '../../features/session';
 import { t, type TKey } from '../../i18n';
 
@@ -9,6 +9,8 @@ export function PlanPage() {
 
   const status = (f: (typeof FEATURES)[number]) => {
     if (active.has(f)) return { label: t('settings.featureActive'), cls: 'text-emerald-700' };
+    if (ADDON_FEATURES.includes(f))
+      return { label: t('settings.featureAddon'), cls: 'text-amber-700' };
     if (
       session.tenant.plan === 'STOCK' &&
       PLAN_FEATURES.COMPLETO.includes(f) &&

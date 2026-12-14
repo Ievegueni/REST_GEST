@@ -4,6 +4,8 @@ import { assertUnitAccess, type AuthContext } from '../../core/auth';
 import { AppError } from '../../core/errors';
 import { prisma } from '../../core/prisma';
 import { raise } from '../alerts/engine';
+import { addDays, zonedMidnight } from '../reports/common';
+import { cashByMethod } from '../wristbands/service';
 import type { amountsSchema, movementSchema, openSchema } from './schemas';
 
 async function load(auth: AuthContext, id: string) {
@@ -117,7 +119,8 @@ export async function setAmounts(
 /**
  * Valores do sistema a partir das vendas recebidas pelo agente POS: soma dos pagamentos
  * por código POS (fecho diário = dia de negócio; por turno = facturas fechadas durante o turno).
- * Só mexe nos meios de pagamento com código POS; devolve os códigos sem correspondência.
+ * Junta os carregamentos − reembolsos das pulseiras no mesmo meio de pagamento.
+ * Só mexe nos meios de pagamento com código POS ou com pulseiras; devolve os códigos sem correspondência.
  */
 export async function fillFromPos(auth: AuthContext, id: string) {
   const s = await load(auth, id);
@@ -135,12 +138,22 @@ export async function fillFromPos(auth: AuthContext, id: string) {
     },
     _sum: { amount: true },
   });
-  const methods = await auth.db.paymentMethod.findMany({ where: { posCode: { not: null } } });
+  // pulseiras: carregamentos − reembolsos do mesmo período, por meio de pagamento
+  const day = s.businessDate.toISOString().slice(0, 10);
+  const wristbands = await cashByMethod(
+    auth,
+    s.unitId,
+    s.shift ? s.openedAt : zonedMidnight(day),
+    s.shift ? (s.closedAt ?? new Date()) : zonedMidnight(addDays(day, 1)),
+  );
+  const methods = await auth.db.paymentMethod.findMany({
+    where: { OR: [{ posCode: { not: null } }, { id: { in: [...wristbands.keys()] } }] },
+  });
   const byCode = new Map(sums.map((x) => [x.methodCode.toUpperCase(), x._sum.amount ?? 0]));
   await setAmounts(auth, id, {
     amounts: methods.map((m) => ({
       paymentMethodId: m.id,
-      systemAmount: byCode.get(m.posCode!) ?? 0,
+      systemAmount: (m.posCode ? (byCode.get(m.posCode) ?? 0) : 0) + (wristbands.get(m.id) ?? 0),
     })),
   });
   const mapped = new Set(methods.map((m) => m.posCode));

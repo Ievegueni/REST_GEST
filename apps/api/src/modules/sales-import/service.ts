@@ -58,6 +58,7 @@ export const parseJob = defineJob<ParseJob>(
       where: {
         id: { not: importId },
         unitId: imp.unitId,
+        profile: { posName: imp.profile.posName },
         status: { in: ['READY', 'CONFIRMED'] },
         periodFrom: { lte: periodTo },
         periodTo: { gte: periodFrom },

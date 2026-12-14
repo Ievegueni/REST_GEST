@@ -15,6 +15,7 @@ const SELECT = {
   cashDifferenceLimit: true,
   kdsWarnMinutes: true,
   kdsLateMinutes: true,
+  wristbandVatPct: true,
 } as const;
 
 /** Definições operacionais do tenant (a linha Tenant está fora de tenantDb). */
@@ -38,6 +39,7 @@ export async function updateSettings(
     cashDifferenceLimit?: number | null;
     kdsWarnMinutes?: number;
     kdsLateMinutes?: number;
+    wristbandVatPct?: number | null;
   },
   ip?: string,
 ) {

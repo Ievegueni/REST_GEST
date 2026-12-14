@@ -58,6 +58,8 @@ model Tenant {
   /// ecrã de cozinha: minutos de espera a partir dos quais o talão fica amarelo / vermelho
   kdsWarnMinutes      Int                 @default(10)
   kdsLateMinutes      Int                 @default(20)
+  /// pulseiras: % de IVA incluído nos preços de venda (null = preços sem IVA)
+  wristbandVatPct     Decimal?            @db.Decimal(5, 2)
   /// logotipo (PNG/JPEG, ≤ 512 KB) guardado na BD: servido sem sessão em <img> e usado nos PDF
   logoData            Bytes?
   logoMime            String?
@@ -134,6 +136,8 @@ model Tenant {
   posPayments            PosPayment[]
   kitchenTickets         KitchenTicket[]
   kitchenItems           KitchenItem[]
+  wristbands             Wristband[]
+  wristbandTxs           WristbandTx[]
 }
 
 model Unit {
@@ -168,6 +172,7 @@ model Unit {
   reservations    Reservation[]
   posDocuments    PosDocument[]
   kitchenTickets  KitchenTicket[]
+  wristbandTxs    WristbandTx[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, id])
@@ -1387,6 +1392,7 @@ model PaymentMethod {
   costs           DailyCost[]
   amounts         CashSessionAmount[]
   payablePayments PayablePayment[]
+  wristbandTxs    WristbandTx[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, id])
@@ -1933,4 +1939,76 @@ model KitchenItem {
   ticket KitchenTicket @relation(fields: [tenantId, ticketId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([tenantId, ticketId, posLineId])
+}
+
+// ---------------------------------------------------------------- Pulseiras (saldo pré-pago, extra)
+
+enum WristbandStatus {
+  /// livre: pronta a entregar a um cliente
+  FREE
+  ACTIVE
+  /// perdida/estragada: o saldo passou para outra pulseira
+  BLOCKED
+}
+
+/// Pulseira reutilizável com QR (só o código). O saldo fica aqui, nunca na pulseira.
+model Wristband {
+  id          String          @id @default(cuid())
+  tenantId    String          @default(dbgenerated("current_setting('app.tenant_id')"))
+  code        String
+  status      WristbandStatus @default(FREE)
+  holderName  String?
+  phone       String?
+  /// saldo, AOA
+  balance     Int             @default(0)
+  activatedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id])
+  txs    WristbandTx[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, id])
+}
+
+enum WristbandTxType {
+  TOPUP
+  CHARGE
+  /// anulação de um consumo (devolve o saldo e estorna a venda)
+  VOID
+  REFUND
+  /// passagem do saldo para outra pulseira (sai de uma, entra noutra)
+  TRANSFER
+}
+
+/// Livro imutável de movimentos da pulseira. `amount` com sinal: efeito no saldo.
+model WristbandTx {
+  id              String          @id @default(cuid())
+  tenantId        String          @default(dbgenerated("current_setting('app.tenant_id')"))
+  wristbandId     String
+  unitId          String
+  type            WristbandTxType
+  amount          Int
+  /// carregamento/reembolso: entra/sai da caixa neste meio de pagamento
+  paymentMethodId String?
+  /// consumo: id gerado no telemóvel; repetir o pedido (rede fraca) não cobra duas vezes
+  clientRef       String?
+  /// consumo: [{ saleItemId, code, name, qty, price }]
+  items           Json?
+  /// consumo anulado: id do movimento VOID
+  voidedById      String?         @unique
+  /// cliente na altura do movimento (a pulseira é reutilizada)
+  holderName      String?
+  userId          String
+  createdAt       DateTime        @default(now())
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  wristband     Wristband      @relation(fields: [tenantId, wristbandId], references: [tenantId, id])
+  unit          Unit           @relation(fields: [tenantId, unitId], references: [tenantId, id])
+  paymentMethod PaymentMethod? @relation(fields: [tenantId, paymentMethodId], references: [tenantId, id])
+
+  @@unique([tenantId, clientRef])
+  @@index([tenantId, wristbandId, createdAt])
+  @@index([tenantId, unitId, createdAt])
 }

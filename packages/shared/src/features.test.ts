@@ -10,6 +10,10 @@ describe('effectiveFeatures', () => {
   it('COMPLETO inclui tudo', () => {
     expect(effectiveFeatures('COMPLETO').has('ai_analyzer')).toBe(true);
   });
+  it('extras (pulseiras) ficam fora dos planos até haver override', () => {
+    expect(effectiveFeatures('COMPLETO').has('wristbands')).toBe(false);
+    expect(effectiveFeatures('STOCK', { wristbands: true }).has('wristbands')).toBe(true);
+  });
   it('overrides ligam e desligam features', () => {
     const f = effectiveFeatures('COMPLETO', { ai_analyzer: false });
     expect(f.has('ai_analyzer')).toBe(false);

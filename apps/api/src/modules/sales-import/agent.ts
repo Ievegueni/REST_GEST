@@ -87,16 +87,26 @@ async function agentProfile(auth: AuthContext, posName: string) {
   );
 }
 
-/** Importação do dia para as vendas do agente; null se o dia já foi importado por ficheiro. */
-async function dayImport(tx: Tx, auth: AuthContext, unitId: string, profileId: string, d: string) {
+/**
+ * Importação do dia para as vendas do agente; null se o dia já foi importado por ficheiro do mesmo POS.
+ * Outros sistemas (ex.: pulseiras) são vendas diferentes e não bloqueiam.
+ */
+async function dayImport(
+  tx: Tx,
+  auth: AuthContext,
+  unitId: string,
+  profile: { id: string; posName: string },
+  d: string,
+) {
   const date = new Date(d);
   const own = await tx.salesImport.findFirst({
-    where: { unitId, profileId, periodFrom: date, status: 'CONFIRMED' },
+    where: { unitId, profileId: profile.id, periodFrom: date, status: 'CONFIRMED' },
   });
   if (own) return own.id;
   const other = await tx.salesImport.count({
     where: {
       unitId,
+      profile: { posName: profile.posName },
       status: { in: ['READY', 'CONFIRMED'] },
       periodFrom: { lte: date },
       periodTo: { gte: date },
@@ -108,7 +118,7 @@ async function dayImport(tx: Tx, auth: AuthContext, unitId: string, profileId: s
     data: {
       number: await nextNumber(tx, auth.tenantId, 'SI'),
       unitId,
-      profileId,
+      profileId: profile.id,
       fileName: `Vendas em tempo real ${d.split('-').reverse().join('/')}`,
       fileHash: `agent:${unitId}:${d}`,
       status: 'CONFIRMED',
@@ -145,10 +155,7 @@ export async function ingestAgentSales(auth: AuthContext, unitId: string, input:
           continue;
         }
         if (!imports.has(d.businessDate))
-          imports.set(
-            d.businessDate,
-            await dayImport(tx, auth, unitId, profile.id, d.businessDate),
-          );
+          imports.set(d.businessDate, await dayImport(tx, auth, unitId, profile, d.businessDate));
         const importId = imports.get(d.businessDate);
         if (!importId) {
           if (!result.skippedDays.includes(d.businessDate)) result.skippedDays.push(d.businessDate);

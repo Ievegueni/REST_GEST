@@ -17,6 +17,7 @@ export const FEATURES = [
   'financial_results',
   'ai_analyzer',
   'kitchen_display',
+  'wristbands',
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 
@@ -32,9 +33,12 @@ const STOCK_FEATURES: readonly Feature[] = [
   'reservations',
 ];
 
+/** Extras vendidos à parte: fora dos dois planos, ligados por override no Super Admin. */
+export const ADDON_FEATURES: readonly Feature[] = ['wristbands'];
+
 export const PLAN_FEATURES: Record<Plan, readonly Feature[]> = {
   STOCK: STOCK_FEATURES,
-  COMPLETO: FEATURES,
+  COMPLETO: FEATURES.filter((f) => !ADDON_FEATURES.includes(f)),
 };
 
 /** Features efectivas = mapa do plano + overrides. */

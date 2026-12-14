@@ -33,6 +33,7 @@ import { financialRoutes } from './modules/financial/routes';
 import { aiRoutes } from './modules/ai/routes';
 import { reservationRoutes } from './modules/reservations/routes';
 import { kitchenRoutes } from './modules/kitchen/routes';
+import { wristbandRoutes } from './modules/wristbands/routes';
 
 export async function buildApp() {
   const app = Fastify({
@@ -83,6 +84,7 @@ export async function buildApp() {
       await api.register(aiRoutes);
       await api.register(reservationRoutes);
       await api.register(kitchenRoutes);
+      await api.register(wristbandRoutes);
     },
     { prefix: '/api' },
   );

@@ -1,0 +1,113 @@
+import type { FastifyInstance } from 'fastify';
+import { protect } from '../../core/auth';
+import { idParam } from '../../core/schemas';
+import { pdfHeader, renderPdf } from '../reports/export';
+import { prisma } from '../../core/prisma';
+import { logoDataUrl } from '../../core/logo';
+import {
+  activateSchema,
+  batchSchema,
+  chargeSchema,
+  codeParam,
+  listQuery,
+  qrQuery,
+  refundSchema,
+  topupSchema,
+  transferSchema,
+  txsQuery,
+  voidSchema,
+} from './schemas';
+import {
+  activate,
+  charge,
+  createBatch,
+  getWristband,
+  listTxs,
+  listWristbands,
+  refund,
+  topup,
+  transfer,
+  voidCharge,
+} from './service';
+
+export async function wristbandRoutes(app: FastifyInstance) {
+  const charging = protect({ feature: 'wristbands', permission: 'wristbands.charge' });
+  const manage = protect({ feature: 'wristbands', permission: 'wristbands.manage' });
+  const code = (p: unknown) => codeParam.parse(p).code;
+
+  /** Artigos à venda: fichas activas com preço. */
+  app.get('/wristbands/menu', charging, async (req) => ({
+    data: await req.auth.db.saleItem.findMany({
+      where: { active: true, isSubRecipe: false, salePrice: { not: null } },
+      select: { id: true, code: true, name: true, salePrice: true },
+      orderBy: { name: 'asc' },
+    }),
+  }));
+
+  app.get('/wristbands', manage, async (req) => ({
+    data: await listWristbands(req.auth, listQuery.parse(req.query)),
+  }));
+  app.get('/wristbands/txs', manage, async (req) => ({
+    data: await listTxs(req.auth, txsQuery.parse(req.query)),
+  }));
+  app.post('/wristbands/batch', manage, async (req, reply) =>
+    reply
+      .status(201)
+      .send({ data: await createBatch(req.auth, batchSchema.parse(req.body).count, req.ip) }),
+  );
+  /** Folha A4 com os QR para imprimir (4 por linha, código por baixo). */
+  app.get('/wristbands/qr.pdf', manage, async (req, reply) => {
+    const { codes } = qrQuery.parse(req.query);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: req.auth.tenantId } });
+    const cells = codes.map((c) => ({
+      stack: [
+        { qr: c, fit: 110, alignment: 'center' },
+        { text: c, alignment: 'center', fontSize: 9, margin: [0, 4, 0, 12] },
+      ],
+    }));
+    const rows = [];
+    for (let i = 0; i < cells.length; i += 4) {
+      const row: object[] = cells.slice(i, i + 4);
+      while (row.length < 4) row.push({ text: '' });
+      rows.push(row);
+    }
+    const pdf = await renderPdf({
+      pageSize: 'A4',
+      pageMargins: [30, 70, 30, 30],
+      defaultStyle: { font: 'Helvetica' },
+      header: pdfHeader(tenant.name, await logoDataUrl(req.auth.tenantId), 30, 16),
+      content: [{ table: { widths: ['*', '*', '*', '*'], body: rows }, layout: 'noBorders' }],
+    });
+    return reply
+      .header('content-type', 'application/pdf')
+      .header('content-disposition', 'attachment; filename="pulseiras-qr.pdf"')
+      .send(pdf);
+  });
+
+  app.get('/wristbands/:code', charging, async (req) => ({
+    data: await getWristband(req.auth, code(req.params)),
+  }));
+  app.post('/wristbands/:code/charge', charging, async (req) => ({
+    data: await charge(req.auth, code(req.params), chargeSchema.parse(req.body)),
+  }));
+  app.post('/wristbands/:code/activate', manage, async (req) => ({
+    data: await activate(req.auth, code(req.params), activateSchema.parse(req.body), req.ip),
+  }));
+  app.post('/wristbands/:code/topup', manage, async (req) => ({
+    data: await topup(req.auth, code(req.params), topupSchema.parse(req.body), req.ip),
+  }));
+  app.post('/wristbands/:code/refund', manage, async (req) => ({
+    data: await refund(req.auth, code(req.params), refundSchema.parse(req.body), req.ip),
+  }));
+  app.post('/wristbands/:code/transfer', manage, async (req) => ({
+    data: await transfer(req.auth, code(req.params), transferSchema.parse(req.body), req.ip),
+  }));
+  app.post('/wristbands/tx/:id/void', manage, async (req) => ({
+    data: await voidCharge(
+      req.auth,
+      idParam.parse(req.params).id,
+      voidSchema.parse(req.body).unitId,
+      req.ip,
+    ),
+  }));
+}

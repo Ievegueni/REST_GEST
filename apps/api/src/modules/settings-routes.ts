@@ -23,6 +23,7 @@ const schema = z
     cashDifferenceLimit: z.coerce.number().int().min(0).nullable(),
     kdsWarnMinutes: z.coerce.number().int().min(1).max(240),
     kdsLateMinutes: z.coerce.number().int().min(1).max(240),
+    wristbandVatPct: z.coerce.number().min(0).max(100).nullable(),
   })
   .partial();
 
