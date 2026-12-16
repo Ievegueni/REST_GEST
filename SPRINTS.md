@@ -188,6 +188,9 @@ Marcar `[x]` ao concluir. Cada sprint termina com testes a passar e deploy em st
 - [x] Catálogo do Winrest no terminal: agente envia artigos e preços (lista por unidade, `POS_PRICE_LISTS`); testado com a BD do Palace (1148 artigos)
 - [ ] Configurar `POS_CATALOG=on` e a lista de preços em cada unidade do Palace (Beach: confirmar se é "Preco 2")
 - [x] Talões na impressora do terminal (MIRAY/NYX): pedido para o bar, consumo e carregamento, com logotipo; impressão directa sem o ecrã do Android
+- [x] Pedidos nas impressoras do POS: o agente (`POS_PRINT=on`) imprime cada consumo na impressora da zona de cada artigo (zona → impressoras de rede lidas das regras do Winrest); testado com impressora simulada e a BD do Palace
+- [ ] Testar a impressão no Palace (Bar 192.168.1.119:9100) e depois deixar de imprimir o pedido no terminal
+- [x] Testado cartão NFC MIFARE Classic 1K (Hikvision IC-S50) num Samsung S21: lê o número do chip, regista e cobra
 - [ ] Testar com pulseiras NFC reais (tipo de chip, distância de leitura)
 - [ ] Confirmar com o contabilista a facturação (vendas fora do Winrest não emitem factura certificada)
 - [ ] Pedidos de comida com pulseira no ecrã de cozinha

@@ -52,6 +52,9 @@ export const txsQuery = z.object({ unitId: unitId.optional(), from: day, to: day
 
 const posText = (max: number) => z.string().trim().min(1).max(max);
 /** Catálogo enviado pelo agente POS (lista completa: o que não vier fica inactivo). */
+/** agente: consumos impressos */
+export const printedSchema = z.object({ ids: z.array(z.string().min(1)).max(200) });
+
 export const catalogSchema = z.object({
   posName: posText(50),
   items: z

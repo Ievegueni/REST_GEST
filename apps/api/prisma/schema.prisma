@@ -2009,6 +2009,8 @@ model WristbandTx {
   voidedById      String?         @unique
   /// cliente na altura do movimento (a pulseira é reutilizada)
   holderName      String?
+  /// consumo: impresso nas impressoras do POS pelo agente (pedido para o bar/cozinha)
+  printedAt       DateTime?
   userId          String
   createdAt       DateTime        @default(now())
 

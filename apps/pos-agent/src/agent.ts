@@ -6,12 +6,15 @@
  *    (receita, stock e caixa em tempo real);
  *  - cozinha (POS_KITCHEN=on): envia os artigos pedidos nas mesas abertas, com a zona (ecrã de cozinha);
  *  - catálogo (POS_CATALOG=on): envia os artigos à venda com o preço (com IVA) da lista de preços
- *    da unidade (POS_PRICE_LISTS) — terminal das pulseiras; só quando muda.
+ *    da unidade (POS_PRICE_LISTS) — terminal das pulseiras; só quando muda;
+ *  - impressão (POS_PRINT=on): os pedidos cobrados nas pulseiras saem nas impressoras do POS
+ *    (zona de impressão de cada artigo → impressoras de rede da zona, como no Winrest).
  * Se uma leitura falhar não envia nada dessa parte — nunca liberta mesas nem perde vendas por engano.
  *
  *   node --env-file=.env dist/agent.js          sincroniza a cada POS_SYNC_SECONDS
  *   node --env-file=.env dist/agent.js --check  mostra mesas abertas e últimas vendas e sai (não envia)
  */
+import { connect } from 'node:net';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -34,6 +37,7 @@ const tablesQuery = process.env.POS_OPEN_TABLES_QUERY;
 const salesOn = process.env.POS_SALES !== 'off';
 const kitchenOn = process.env.POS_KITCHEN === 'on';
 const catalogOn = process.env.POS_CATALOG === 'on';
+const printOn = process.env.POS_PRINT === 'on';
 // listas de preços do Winrest por ordem de preferência (ex.: "Preco 2,Preco 1" = preço da praia,
 // senão o normal); cada unidade tem o seu agente e a sua lista
 const priceLists = list(env('POS_PRICE_LISTS', 'Preco 1'));
@@ -270,6 +274,105 @@ function catalog(db: DatabaseSync) {
     .sort((a, b) => a.code.localeCompare(b.code));
 }
 
+// ---------------------------------------------------------------- Impressão
+
+/** Zona de impressão de cada artigo (código do POS), ex.: '62' → 'Bar'. */
+function zoneByCode(db: DatabaseSync) {
+  const rows = all(
+    db,
+    `SELECT p.code, z.description AS zone FROM product p
+     JOIN store_product sp ON sp.product_id = p.id AND sp.deleted = 0
+     JOIN printzone z ON z.id = sp.printzone_id AND z.deleted = 0
+     WHERE p.deleted = 0 AND p.code <> ''`,
+  );
+  return new Map(rows.map((r) => [String(r.code).trim(), String(r.zone).trim()]));
+}
+
+/**
+ * Impressoras de cada zona, das regras de pedido do Winrest: requestrule (zona) →
+ * requestrule_printer → impressora → porta de rede ligada (`device_param` 0 = IP, 1 = porta).
+ * POS_PRINTERS (ex.: "Bar=192.168.1.119:9100,Cozinha=192.168.1.117") substitui a leitura.
+ */
+function printersByZone(db: DatabaseSync) {
+  const map = new Map<string, string[]>();
+  const add = (zone: string, addr: string) => {
+    const a = addr.includes(':') ? addr : `${addr}:9100`;
+    const cur = map.get(zone) ?? [];
+    if (!cur.includes(a)) map.set(zone, [...cur, a]);
+  };
+  const fixed = list(process.env.POS_PRINTERS ?? '');
+  if (fixed.length) {
+    for (const f of fixed) {
+      const [zone, addr] = f.split('=').map((x) => x.trim());
+      if (zone && addr) add(zone, addr);
+    }
+    return map;
+  }
+  const rows = all(
+    db,
+    `SELECT z.description AS zone,
+       (SELECT param_value FROM device_param WHERE device_id = port.id AND param_key = 0 AND deleted = 0) AS ip,
+       (SELECT param_value FROM device_param WHERE device_id = port.id AND param_key = 1 AND deleted = 0) AS port
+     FROM requestrule rr
+     JOIN printzone z ON z.id = rr.printzone_id
+     JOIN requestrule_printer rp ON rp.requestrule_id = rr.id AND rp.deleted = 0
+     JOIN device pr ON pr.id = rp.device_id AND pr.deleted = 0
+     JOIN device_connection dc ON dc.id = pr.id AND dc.deleted = 0
+     JOIN device port ON port.id = dc.parent_id AND port.deleted = 0
+       AND port.classname = 'device.port.DevicePortSocketClient'
+     WHERE rr.deleted = 0`,
+  );
+  for (const r of rows) if (r.ip) add(String(r.zone).trim(), `${r.ip}:${r.port ?? 9100}`);
+  return map;
+}
+
+type Order = {
+  id: string;
+  at: string;
+  waiter: string | null;
+  items: { posCode: string; name: string; qty: number }[];
+};
+
+/** ponytail: sem acentos (cada impressora tem a sua página de código); ESC t por modelo se fizer falta. */
+const plain = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]/g, '?');
+
+/** Talão ESC/POS: zona, hora, artigos em letra grande e empregado; avança e corta. */
+function ticket(zone: string, order: Order, items: Order['items']) {
+  const ESC = '\x1b';
+  const GS = '\x1d';
+  const hour = new Date(order.at).toLocaleTimeString('pt-PT', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const out = [
+    `${ESC}@`,
+    `${ESC}a\x01${GS}!\x11${plain(zone.toUpperCase())}\n`,
+    `${GS}!\x00PULSEIRAS  ${hour}\n`,
+    `${ESC}a\x00--------------------------------\n`,
+    `${GS}!\x01`,
+    ...items.map((i) => `${i.qty} x ${plain(i.name)}\n`),
+    `${GS}!\x00--------------------------------\n`,
+    order.waiter ? `${plain(order.waiter)}\n` : '',
+    `${ESC}d\x04${GS}V\x42\x00`,
+  ];
+  return Buffer.from(out.join(''), 'latin1');
+}
+
+/** Envia os bytes para a impressora de rede (RAW, porta 9100). */
+function send(addr: string, data: Buffer) {
+  const [host, port] = addr.split(':');
+  return new Promise<void>((resolve, reject) => {
+    const sock = connect({ host: host!, port: Number(port) }, () => sock.end(data));
+    sock.setTimeout(5000, () => sock.destroy(new Error('sem resposta')));
+    sock.on('close', (err) => (err ? undefined : resolve()));
+    sock.on('error', reject);
+  });
+}
+
 // ---------------------------------------------------------------- --check
 
 if (process.argv.includes('--check')) {
@@ -283,6 +386,10 @@ if (process.argv.includes('--check')) {
     if (catalogOn) {
       const c = catalog(db);
       console.log(`Catálogo (${priceLists.join(' > ')}): ${c.length} artigos, ex.:`, c.slice(0, 5));
+    }
+    if (printOn) {
+      const p = printersByZone(db);
+      console.log('Impressoras por zona:', Object.fromEntries(p));
     }
     if (salesOn) {
       const ids = closedSaleIds(db);
@@ -352,6 +459,45 @@ async function syncCatalog() {
   nextCatalog = Date.now() + catalogEveryMs;
 }
 
+/**
+ * Pedidos cobrados nas pulseiras → impressoras da zona de cada artigo. Só se marca impresso
+ * quando todas as impressoras do pedido o receberam; as que já o receberam não o voltam a
+ * receber (memória do agente) quando se repete por falha de outra.
+ */
+const printedTo = new Set<string>();
+async function syncPrint() {
+  const orders = await call<Order[]>('/orders');
+  if (!orders.length) return;
+  const { zones, printers } = withDb((db) => ({
+    zones: zoneByCode(db),
+    printers: printersByZone(db),
+  }));
+  const done: string[] = [];
+  for (const o of orders) {
+    const byZone = new Map<string, Order['items']>();
+    for (const i of o.items) {
+      const z = zones.get(i.posCode);
+      if (z && printers.has(z)) byZone.set(z, [...(byZone.get(z) ?? []), i]);
+    }
+    let ok = true;
+    for (const [zone, items] of byZone)
+      for (const addr of printers.get(zone)!) {
+        const k = `${o.id}|${addr}`;
+        if (printedTo.has(k)) continue;
+        try {
+          await send(addr, ticket(zone, o, items));
+          printedTo.add(k);
+          log(`impressão: pedido ${o.id} → ${zone} (${addr})`);
+        } catch (e) {
+          ok = false;
+          log(`erro (impressão ${zone} ${addr}): ${(e as Error).message}`);
+        }
+      }
+    if (ok) done.push(o.id);
+  }
+  if (done.length) await call('/orders/printed', { ids: done });
+}
+
 /** Facturas que o servidor já tem (ou recusou de vez): não se voltam a perguntar até reiniciar. */
 const sentDocs = new Set<string>();
 const sentCancelled = new Set<string>();
@@ -402,6 +548,7 @@ for (;;) {
   if (tablesQuery) await syncTables().catch((e: Error) => log(`erro (mesas): ${e.message}`));
   if (kitchenOn) await syncKitchen().catch((e: Error) => log(`erro (cozinha): ${e.message}`));
   if (catalogOn) await syncCatalog().catch((e: Error) => log(`erro (catálogo): ${e.message}`));
+  if (printOn) await syncPrint().catch((e: Error) => log(`erro (impressão): ${e.message}`));
   if (salesOn)
     await syncSales().catch((e: Error) => {
       log(`erro (vendas): ${e.message}`);

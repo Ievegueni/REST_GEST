@@ -35,6 +35,8 @@ type Item = {
   name: string;
   qty: number;
   price: number;
+  /** código do artigo no POS (catálogo do agente): zona de impressão do pedido */
+  posCode?: string | null;
 };
 
 /** Artigo do terminal: ficha técnica (id = ficha) ou artigo do POS ainda sem ficha (id = pos:…). */
@@ -44,6 +46,7 @@ export type MenuItem = {
   code: string;
   name: string;
   price: number;
+  posCode: string | null;
 };
 
 /**
@@ -86,6 +89,7 @@ export async function unitMenu(auth: AuthContext, unitId: string): Promise<MenuI
         code: f ? f.code : `${c.posName}:${c.code}`,
         name: c.name,
         price: c.price,
+        posCode: c.code,
       });
   }
   for (const f of saleItems)
@@ -96,6 +100,7 @@ export async function unitMenu(auth: AuthContext, unitId: string): Promise<MenuI
         code: f.code,
         name: f.name,
         price: f.salePrice,
+        posCode: null,
       });
   return [...menu.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt'));
 }
@@ -303,7 +308,14 @@ export async function charge(auth: AuthContext, code: string, input: z.infer<typ
   const items: Item[] = input.items.map((i) => {
     const m = menu.get(i.id);
     if (!m) throw new AppError('VALIDATION_ERROR', 'Artigo inválido, inactivo ou sem preço');
-    return { saleItemId: m.saleItemId, code: m.code, name: m.name, qty: i.qty, price: m.price };
+    return {
+      saleItemId: m.saleItemId,
+      code: m.code,
+      name: m.name,
+      qty: i.qty,
+      price: m.price,
+      posCode: m.posCode,
+    };
   });
   const total = items.reduce((s, i) => s + i.price * i.qty, 0);
 
@@ -653,6 +665,47 @@ export async function wristbandSummary(
     activeWristbands: outstanding._count._all,
     items,
   };
+}
+
+/**
+ * Agente POS: consumos da unidade ainda por imprimir nas impressoras do POS (o agente escolhe a
+ * impressora pela zona de cada artigo). Só os da última meia hora: depois de uma falha longa
+ * não sai uma pilha de pedidos antigos. Anulados não saem.
+ */
+export async function pendingOrders(auth: AuthContext, unitId: string) {
+  const txs = await auth.db.wristbandTx.findMany({
+    where: {
+      unitId,
+      type: 'CHARGE',
+      printedAt: null,
+      voidedById: null,
+      createdAt: { gte: new Date(Date.now() - 30 * 60_000) },
+    },
+    orderBy: { createdAt: 'asc' },
+    take: 50,
+  });
+  const users = await auth.db.user.findMany({
+    where: { id: { in: [...new Set(txs.map((t) => t.userId))] } },
+    select: { id: true, name: true },
+  });
+  const userName = new Map(users.map((u) => [u.id, u.name]));
+  return txs.map((t) => ({
+    id: t.id,
+    at: t.createdAt,
+    waiter: userName.get(t.userId) ?? null,
+    items: ((t.items ?? []) as Item[])
+      .filter((i) => i.posCode)
+      .map((i) => ({ posCode: i.posCode!, name: i.name, qty: i.qty })),
+  }));
+}
+
+/** Agente POS: consumos já impressos (ou sem nada para imprimir). */
+export async function markPrinted(auth: AuthContext, unitId: string, ids: string[]) {
+  const r = await auth.db.wristbandTx.updateMany({
+    where: { id: { in: ids }, unitId, type: 'CHARGE', printedAt: null },
+    data: { printedAt: new Date() },
+  });
+  return { printed: r.count };
 }
 
 /**

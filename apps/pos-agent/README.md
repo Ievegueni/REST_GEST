@@ -36,6 +36,16 @@ Preços no Winrest: `saleprice` (listas "Preco 1", "Preco 2") → `saleprice_hea
 → `saleprice_detail` (preço por produto e unidade de venda). A coluna `product.saleprice` não é usada
 (desactualizada na BD do Palace).
 
+**Impressão** (`POS_PRINT=on`, extra Pulseiras) — cada consumo cobrado no terminal sai na impressora
+da zona de impressão de cada artigo, como os pedidos do Winrest (ex.: Cuca → Bar). As impressoras de
+cada zona vêm das regras de pedido do Winrest: `requestrule` (zona) → `requestrule_printer` → impressora
+→ `device_connection` → porta de rede `DevicePortSocketClient` (`device_param` 0 = IP, 1 = porta).
+`npm run check` lista as impressoras por zona; `POS_PRINTERS` substitui a leitura se for preciso.
+O talão (ESC/POS, sem acentos) tem a zona, a hora, os artigos e o empregado. O agente pergunta ao
+servidor a cada ciclo; o servidor só dá os consumos da última meia hora ainda por imprimir e não
+anulados. Uma impressora desligada não bloqueia as outras: repete-se no ciclo seguinte só para essa.
+Artigos que não vêm do catálogo do POS (fichas só do RestoGest) não saem em nenhuma impressora.
+
 Se a leitura falhar, não envia nada — nunca liberta mesas nem perde vendas por engano; ao voltar, retoma onde ficou.
 Só precisa de saída HTTPS para a internet — nada a abrir na firewall. Sem dependências: Node.js ≥ 22.13.
 

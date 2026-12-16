@@ -14,6 +14,7 @@ import {
   listQuery,
   menuQuery,
   catalogSchema,
+  printedSchema,
   qrQuery,
   refundSchema,
   topupSchema,
@@ -37,6 +38,8 @@ import {
   wristbandSummary,
   unitMenu,
   syncCatalog,
+  pendingOrders,
+  markPrinted,
 } from './service';
 
 export async function wristbandRoutes(app: FastifyInstance) {
@@ -60,6 +63,14 @@ export async function wristbandRoutes(app: FastifyInstance) {
       data: await syncCatalog(req.auth, agentUnitId(req.auth), catalogSchema.parse(req.body)),
     }),
   );
+
+  /** Agente POS: pedidos por imprimir nas impressoras do POS (zona de cada artigo) e marcação. */
+  app.get('/pos-agent/orders', agentRoute('wristbands'), async (req) => ({
+    data: await pendingOrders(req.auth, agentUnitId(req.auth)),
+  }));
+  app.post('/pos-agent/orders/printed', agentRoute('wristbands'), async (req) => ({
+    data: await markPrinted(req.auth, agentUnitId(req.auth), printedSchema.parse(req.body).ids),
+  }));
 
   app.get('/wristbands', manage, async (req) => ({
     data: await listWristbands(req.auth, listQuery.parse(req.query)),

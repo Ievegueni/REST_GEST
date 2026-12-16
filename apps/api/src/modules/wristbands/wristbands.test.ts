@@ -272,6 +272,24 @@ describe('pulseiras', () => {
     });
     expect(pending.postedAt).toBeNull();
 
+    // pedido para as impressoras do POS: código do POS de cada artigo; impresso não volta a sair
+    const agent = (method: 'GET' | 'POST', url: string, payload?: object) =>
+      app.inject({ method, url, headers: { 'x-agent-key': agentKey }, payload });
+    const txId = res.json().data.tx.id;
+    const orders = (await agent('GET', '/api/pos-agent/orders')).json().data;
+    expect(orders.find((o: { id: string }) => o.id === txId)).toMatchObject({
+      waiter: T.user.name,
+      items: [
+        { posCode: '62', name: 'Cerveja Cuca', qty: 1 },
+        { posCode: 'X9', name: 'Sumo natural', qty: 2 },
+      ],
+    });
+    expect(
+      (await agent('POST', '/api/pos-agent/orders/printed', { ids: [txId] })).json().data,
+    ).toEqual({ printed: 1 });
+    const again = (await agent('GET', '/api/pos-agent/orders')).json().data;
+    expect(again.some((o: { id: string }) => o.id === txId)).toBe(false);
+
     // catálogo novo sem o sumo: sai do menu (e não se vende); repetir igual não muda nada
     expect(
       (await catalog([{ code: '62', name: 'Cerveja Cuca', price: 1500 }])).json().data,
