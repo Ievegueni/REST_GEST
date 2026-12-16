@@ -2,12 +2,12 @@ import { z } from 'zod';
 
 export const idParam = z.object({ id: z.string().min(1) });
 export const name = z.string().trim().min(1).max(200);
-/** nome de utilizador para o login: minúsculas, letras, números, ponto, hífen e sublinhado */
+/** nome de utilizador para o login: minúsculas, letras, números, ponto, hífen, sublinhado e @ (os antigos eram o email) */
 export const username = z
   .string()
   .trim()
   .toLowerCase()
-  .regex(/^[a-z0-9._-]{3,40}$/, 'Utilizador: 3 a 40 caracteres (letras, números, . _ -)');
+  .regex(/^[a-z0-9._@-]{3,100}$/, 'Utilizador: 3 a 100 caracteres (letras, números, . _ - @)');
 /** email opcional: '' vira null */
 export const optEmail = z
   .union([z.literal(''), z.email()])

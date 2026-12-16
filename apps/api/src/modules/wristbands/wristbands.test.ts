@@ -288,7 +288,14 @@ describe('pulseiras', () => {
     expect(key).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
     // sem PIN não aparece
     expect((await term('GET', '/terminal-users', key)).json().data.users).toEqual([]);
-    const u = await api('PATCH', `/api/users/${T.user.id}`, { pin: '1234', allUnits: true });
+    // utilizadores antigos têm o email como nome de utilizador: o formulário envia-o de volta
+    const legacy = `antigo-${T.user.id}@demo.ao`;
+    const u = await api('PATCH', `/api/users/${T.user.id}`, {
+      pin: '1234',
+      allUnits: true,
+      username: legacy,
+    });
+    expect(u.statusCode).toBe(200);
     expect(u.json().data).toMatchObject({ hasPin: true });
     expect(u.json().data.pinHash).toBeUndefined();
     const list = (await term('GET', '/terminal-users', key)).json().data;
