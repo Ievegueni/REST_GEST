@@ -74,7 +74,7 @@ export function WristbandTerminal() {
   const { dark, toggle } = useDark();
   const { content, working } = useTerminalContent(dark, toggle);
   return (
-    <div className={dark ? 'terminal-dark' : ''}>
+    <div className={`rg-terminal ${dark ? 'terminal-dark' : ''}`}>
       {content}
       {/* no ecrã de trabalho o botão fica no cabeçalho */}
       {!working && (

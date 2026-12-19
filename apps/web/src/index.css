@@ -131,3 +131,35 @@
 .terminal-dark .text-brand-800 {
   color: #c7d2fe;
 }
+
+/*
+ * Terminal das pulseiras: botões com fundo cheio (ao sol, os de contorno não se viam).
+ * Secundários (border-gray-300) a cinzento-azulado; acções a confirmar (ConfirmButton) a
+ * vermelho, e a laranja depois do primeiro toque ("Confirmar"). Iguais nos dois temas.
+ */
+.rg-terminal button.border-gray-300 {
+  background-color: #334155;
+  border: 2px solid #1e293b;
+  color: #fff;
+  font-weight: 600;
+  min-height: 3rem;
+}
+.rg-terminal button.border-gray-300:active {
+  background-color: #1e293b;
+}
+.rg-terminal button.border-red-300 {
+  background-color: #dc2626;
+  border: 2px solid #991b1b;
+  color: #fff;
+  font-weight: 600;
+  min-height: 3rem;
+  padding-inline: 1rem;
+}
+.rg-terminal button.border-red-300[data-armed] {
+  background-color: #ea580c;
+  border-color: #9a3412;
+}
+.rg-terminal button.border-gray-300:disabled,
+.rg-terminal button.border-red-300:disabled {
+  opacity: 0.5;
+}

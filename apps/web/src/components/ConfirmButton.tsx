@@ -11,6 +11,7 @@ export function ConfirmButton(props: {
   return (
     <button
       type="button"
+      data-armed={armed || undefined}
       className={
         props.className ??
         'rounded border border-red-300 px-3 py-2 text-sm text-red-700 hover:bg-red-50'
