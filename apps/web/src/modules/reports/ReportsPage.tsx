@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ErrorBox, inputCls, secondaryCls, tableCls, tdCls, thCls } from '../../components/ui';
 import { useSession } from '../../features/session';
 import { t } from '../../i18n';
@@ -33,7 +34,9 @@ export function ReportsPage() {
   const { data: cats } = useApi<Category[]>('/categories');
   const { unitId } = useSession();
   const { locations } = useLocations();
-  const [name, setName] = useState('');
+  // ?r=<relatório>: abre já nesse relatório (atalhos do painel)
+  const [params] = useSearchParams();
+  const [name, setName] = useState(params.get('r') ?? '');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [locationId, setLocationId] = useState('');
