@@ -17,6 +17,7 @@ import {
   type Report,
   type Row,
 } from './common';
+import { wristbandsDaily, wristbandsItems, wristbandsShifts, wristbandsTxs } from './wristbands';
 
 const D = Prisma.Decimal;
 const CONSUMPTION: MovementType[] = ['SALE_OUT', 'CONSUMPTION'];
@@ -911,6 +912,30 @@ export const REPORTS = {
     run: kitchenTimes,
     period: true,
     feature: 'kitchen_display',
+  },
+  'wristbands-daily': {
+    title: 'Pulseiras: resumo por dia',
+    run: wristbandsDaily,
+    period: true,
+    feature: 'wristbands',
+  },
+  'wristbands-items': {
+    title: 'Pulseiras: artigos consumidos',
+    run: wristbandsItems,
+    period: true,
+    feature: 'wristbands',
+  },
+  'wristbands-txs': {
+    title: 'Pulseiras: movimentos',
+    run: wristbandsTxs,
+    period: true,
+    feature: 'wristbands',
+  },
+  'wristbands-shifts': {
+    title: 'Pulseiras: fechos de turno',
+    run: wristbandsShifts,
+    period: true,
+    feature: 'wristbands',
   },
 } as const satisfies Record<
   string,

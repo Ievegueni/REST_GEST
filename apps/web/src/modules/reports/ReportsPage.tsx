@@ -105,36 +105,40 @@ export function ReportsPage() {
                 </label>
               </>
             )}
-            <label className="space-y-1">
-              <span>{t('stock.location')}</span>
-              <select
-                className={inputCls}
-                value={loc}
-                onChange={(e) => setLocationId(e.target.value)}
-              >
-                <option value="">{t('stock.allLocations')}</option>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1">
-              <span>{t('product.category')}</span>
-              <select
-                className={inputCls}
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-              >
-                <option value="">{t('common.all')}</option>
-                {categoryTree(cats ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.path}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!name.startsWith('wristbands-') && (
+              <>
+                <label className="space-y-1">
+                  <span>{t('stock.location')}</span>
+                  <select
+                    className={inputCls}
+                    value={loc}
+                    onChange={(e) => setLocationId(e.target.value)}
+                  >
+                    <option value="">{t('stock.allLocations')}</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span>{t('product.category')}</span>
+                  <select
+                    className={inputCls}
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                  >
+                    <option value="">{t('common.all')}</option>
+                    {categoryTree(cats ?? []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.path}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
             {GROUPS[name] && (
               <label className="space-y-1">
                 <span>{t('reports.group')}</span>

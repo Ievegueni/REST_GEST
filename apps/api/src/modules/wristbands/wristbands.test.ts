@@ -264,6 +264,37 @@ describe('pulseiras', () => {
     expect((await other('GET', `/api/wristbands/shifts?${q}`)).json().data).toEqual([]);
   });
 
+  it('relatórios: resumo por dia, artigos, movimentos e fechos de turno', async () => {
+    const rep = async (name: string) =>
+      (await api('GET', `/api/reports/${name}?from=${DAY}&to=${DAY}`)).json().data;
+    const names = (await api('GET', '/api/reports'))
+      .json()
+      .data.map((r: { name: string }) => r.name);
+    expect(names).toContain('wristbands-daily');
+    const daily = await rep('wristbands-daily');
+    expect(daily.rows).toHaveLength(1);
+    expect(daily.totals).toMatchObject({
+      topupCount: 2,
+      'm:Numerário': 5000,
+      'm:TPA': 3000,
+      topups: 8000,
+      chargeCount: 2,
+      charges: 3420,
+      released: 1580,
+    });
+    const items = await rep('wristbands-items');
+    expect(items.rows).toEqual([{ code: 'CERV', name: 'Cerveja', qty: 3, amount: 3420, pct: 100 }]);
+    const txs = await rep('wristbands-txs');
+    expect(txs.rows.length).toBeGreaterThanOrEqual(6);
+    expect(txs.rows.some((r: { type: string }) => r.type === 'Consumo (anulado)')).toBe(true);
+    const shifts = await rep('wristbands-shifts');
+    expect(shifts.rows).toHaveLength(1);
+    expect(shifts.totals).toMatchObject({ received: 8000, charges: 3420, forfeited: 1580 });
+    // outro tenant não vê os movimentos deste
+    const o = (await other('GET', `/api/reports/wristbands-txs?from=${DAY}&to=${DAY}`)).json().data;
+    expect(o.rows).toEqual([]);
+  });
+
   it('pulseira NFC: regista o número do chip na primeira leitura', async () => {
     const uid = '04A1B2C3D4E5F6';
     expect((await api('GET', `/api/wristbands/${uid}`)).statusCode).toBe(404);
