@@ -294,7 +294,7 @@ Implementado com a **Anthropic API** (tool use). O modelo **nunca acede à BD di
 
 ### 7.18 Pulseiras (extra à parte, feature `wristbands`)
 - Saldo pré-pago no servidor; a pulseira QR (reutilizável) só tem um código aleatório (lotes + PDF dos QR em `/pulseiras`). Plano completo em `PULSEIRAS.md`.
-- `Wristband` (FREE → ACTIVE → FREE no reembolso; BLOCKED quando o saldo passa para outra) e `WristbandTx` (livro imutável: TOPUP, CHARGE, VOID, REFUND, TRANSFER).
+- `Wristband` (FREE → ACTIVE → FREE ao libertar, sem devolver o saldo; BLOCKED quando o saldo passa para outra), `WristbandTx` (livro imutável: TOPUP, CHARGE, VOID, TRANSFER, RELEASE; REFUND antigo) e `WristbandShift` (fechos de turno por unidade).
 - Cobrança atómica (`updateMany … balance >= total`) e idempotente (`clientRef` do telemóvel).
 - Consumos entram pelo circuito das vendas do agente POS (`ingestAgentSales`, sistema "Pulseiras"): receita sem IVA (`Tenant.wristbandVatPct`), `SALE_OUT` pelas fichas, anulação estornada. As sobreposições de importação comparam só o mesmo POS.
 - Fecho de caixa ("preencher do POS"): + carregamentos − reembolsos por meio de pagamento.

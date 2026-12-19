@@ -34,7 +34,8 @@ export const chargeSchema = z.object({
     .max(50),
 });
 
-export const refundSchema = z.object({ unitId, paymentMethodId: z.string().min(1).optional() });
+export const releaseSchema = z.object({ unitId });
+export const shiftSchema = z.object({ unitId });
 export const transferSchema = z.object({ unitId, toCode: code });
 export const voidSchema = z.object({ unitId });
 export const batchSchema = z.object({ count: z.coerce.number().int().min(1).max(200) });

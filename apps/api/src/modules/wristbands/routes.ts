@@ -16,7 +16,8 @@ import {
   catalogSchema,
   printedSchema,
   qrQuery,
-  refundSchema,
+  releaseSchema,
+  shiftSchema,
   topupSchema,
   transferSchema,
   txsQuery,
@@ -31,7 +32,10 @@ import {
   listTxs,
   listWristbands,
   newCode,
-  refund,
+  release,
+  currentShift,
+  closeShift,
+  listShifts,
   topup,
   transfer,
   voidCharge,
@@ -137,6 +141,19 @@ export async function wristbandRoutes(app: FastifyInstance) {
       .send(pdf);
   });
 
+  /** Fecho do turno (Caixa): totais desde o fecho anterior da unidade. */
+  app.get('/wristbands/shift', manage, async (req) => ({
+    data: await currentShift(req.auth, shiftSchema.parse(req.query).unitId),
+  }));
+  app.post('/wristbands/shift/close', manage, async (req, reply) =>
+    reply
+      .code(201)
+      .send({ data: await closeShift(req.auth, shiftSchema.parse(req.body).unitId, req.ip) }),
+  );
+  app.get('/wristbands/shifts', manage, async (req) => ({
+    data: await listShifts(req.auth, shiftSchema.parse(req.query).unitId),
+  }));
+
   app.get('/wristbands/:code', charging, async (req) => ({
     data: await getWristband(req.auth, code(req.params)),
   }));
@@ -152,8 +169,9 @@ export async function wristbandRoutes(app: FastifyInstance) {
   app.post('/wristbands/:code/topup', manage, async (req) => ({
     data: await topup(req.auth, code(req.params), topupSchema.parse(req.body), req.ip),
   }));
-  app.post('/wristbands/:code/refund', manage, async (req) => ({
-    data: await refund(req.auth, code(req.params), refundSchema.parse(req.body), req.ip),
+  /** Libertar: a pulseira fica livre; o saldo que sobrava não é devolvido. */
+  app.post('/wristbands/:code/release', manage, async (req) => ({
+    data: await release(req.auth, code(req.params), releaseSchema.parse(req.body), req.ip),
   }));
   app.post('/wristbands/:code/transfer', manage, async (req) => ({
     data: await transfer(req.auth, code(req.params), transferSchema.parse(req.body), req.ip),

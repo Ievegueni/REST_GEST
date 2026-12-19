@@ -32,10 +32,10 @@ import { useApi } from '../../lib/useApi';
 import { today } from '../hr/types';
 import { UnitSelect, useUnitChoice } from '../hr/UnitSelect';
 import { Scanner } from './Scanner';
-import { canAutoPrint, printCharge, printOrder, printTopup } from './receipt';
+import { canAutoPrint, printCharge, printOrder, printShift, printTopup } from './receipt';
 
 type Status = 'FREE' | 'ACTIVE' | 'BLOCKED';
-type TxType = 'TOPUP' | 'CHARGE' | 'VOID' | 'REFUND' | 'TRANSFER';
+type TxType = 'TOPUP' | 'CHARGE' | 'VOID' | 'REFUND' | 'TRANSFER' | 'RELEASE';
 type Tx = {
   id: string;
   type: TxType;
@@ -457,6 +457,7 @@ export function DeskTab({ unitId }: { unitId: string }) {
           </button>
         )}
         <Scanner onCode={onCode} />
+        <ShiftClose unitId={unitId} />
       </div>
     );
 
@@ -570,23 +571,16 @@ export function DeskTab({ unitId }: { unitId: string }) {
             </button>
           </Section>
 
-          <Section title={band.balance > 0 ? t('wb.refund') : t('wb.release')}>
-            {band.balance > 0 && (
-              <>
-                <p className="text-sm text-gray-500">
-                  {t('wb.refundHint', { amount: formatMoney(band.balance) })}
-                </p>
-                {methodSelect}
-              </>
-            )}
-            <ConfirmButton
-              onConfirm={() =>
-                run(`/${band.code}/refund`, band.balance > 0 ? { paymentMethodId: methodId } : {})
-              }
-            >
+          <Section title={t('wb.release')}>
+            <p className="text-sm text-gray-500">
+              {band.balance > 0
+                ? t('wb.releaseHint', { amount: formatMoney(band.balance) })
+                : t('wb.releaseHintEmpty')}
+            </p>
+            <ConfirmButton onConfirm={() => run(`/${band.code}/release`, {})}>
               <span className="inline-flex items-center gap-2">
                 <ArrowUpFromLine className="size-4" />
-                {band.balance > 0 ? t('wb.refund') : t('wb.release')}
+                {t('wb.release')}
               </span>
             </ConfirmButton>
           </Section>
@@ -609,6 +603,155 @@ export function DeskTab({ unitId }: { unitId: string }) {
         onVoid={band.status === 'ACTIVE' ? (id) => run(`/tx/${id}/void`, {}) : undefined}
       />
     </div>
+  );
+}
+
+type ShiftTotals = {
+  received: { name: string; amount: number; count: number }[];
+  receivedTotal: number;
+  topups: number;
+  charges: number;
+  chargeCount: number;
+  released: number;
+  forfeited: number;
+};
+type CurrentShift = {
+  from: string;
+  to: string;
+  totals: ShiftTotals;
+  last: { id: string; to: string; userName: string | null } | null;
+};
+type ClosedShift = { from: string; to: string; totals: ShiftTotals; userName: string | null };
+
+/**
+ * Fecho do turno (Caixa): totais do que entrou com as pulseiras desde o fecho anterior desta
+ * unidade. Fechar grava os totais, imprime o talão e o turno seguinte começa do zero.
+ */
+function ShiftClose({ unitId }: { unitId: string }) {
+  const info = useReceiptInfo(unitId);
+  const [open, setOpen] = useState(false);
+  const [shift, setShift] = useState<CurrentShift | null>(null);
+  const [closed, setClosed] = useState<ClosedShift | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      setShift(await api<CurrentShift>(`/wristbands/shift?unitId=${unitId}`));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doPrint = async (s: ClosedShift) => {
+    setError('');
+    try {
+      await printShift({ ...info, operator: s.userName ?? info.operator, at: s.to, ...s });
+    } catch (e) {
+      setError(t('wb.print.error', { msg: (e as Error).message }));
+    }
+  };
+  const close = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const s = await api<ClosedShift>('/wristbands/shift/close', { body: { unitId } });
+      setClosed(s);
+      setShift(null);
+      await doPrint(s);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open)
+    return (
+      <button
+        className={`${secondaryCls} w-full py-3`}
+        onClick={() => {
+          setOpen(true);
+          setClosed(null);
+          void load();
+        }}
+      >
+        <Wallet className="size-5" />
+        {t('wb.shift.button')}
+      </button>
+    );
+
+  const totals = closed?.totals ?? shift?.totals;
+  return (
+    <Section title={closed ? t('wb.shift.closed') : t('wb.shift.title')}>
+      <ErrorBox>{error}</ErrorBox>
+      {(closed ?? shift) && (
+        <p className="text-sm text-gray-500">
+          {t('wb.shift.period', {
+            from: formatDateTime((closed ?? shift)!.from),
+            to: formatDateTime((closed ?? shift)!.to),
+          })}
+        </p>
+      )}
+      {totals && (
+        <div className="space-y-1 text-sm">
+          {totals.received.length === 0 && <p className="text-gray-500">{t('wb.shift.empty')}</p>}
+          {totals.received.map((m) => (
+            <div key={m.name} className="flex justify-between gap-2">
+              <span>
+                {m.name} <span className="text-gray-500">({m.count})</span>
+              </span>
+              <span className="tabular-nums">{formatMoney(m.amount)}</span>
+            </div>
+          ))}
+          <div className="flex justify-between gap-2 border-t pt-1 text-base font-semibold">
+            <span>{t('wb.shift.total')}</span>
+            <span className="tabular-nums">{formatMoney(totals.receivedTotal)}</span>
+          </div>
+          <div className="flex justify-between gap-2 pt-2 text-gray-600">
+            <span>{t('wb.shift.charges', { n: totals.chargeCount })}</span>
+            <span className="tabular-nums">{formatMoney(totals.charges)}</span>
+          </div>
+          {totals.released > 0 && (
+            <div className="flex justify-between gap-2 text-gray-600">
+              <span>{t('wb.shift.released', { n: totals.released })}</span>
+              <span className="tabular-nums">{formatMoney(totals.forfeited)}</span>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {closed ? (
+          <button className={secondaryCls} onClick={() => doPrint(closed)}>
+            <Printer className="size-4" />
+            {t('wb.shift.reprint')}
+          </button>
+        ) : (
+          shift && (
+            <ConfirmButton onConfirm={close}>
+              <span className="inline-flex items-center gap-2">
+                <Printer className="size-4" />
+                {t('wb.shift.close')}
+              </span>
+            </ConfirmButton>
+          )
+        )}
+        <button className={secondaryCls} disabled={busy} onClick={() => setOpen(false)}>
+          {t('wb.term.back')}
+        </button>
+      </div>
+      {shift?.last && !closed && (
+        <p className="text-xs text-gray-500">
+          {t('wb.shift.last', {
+            at: formatDateTime(shift.last.to),
+            user: shift.last.userName ?? '—',
+          })}
+        </p>
+      )}
+    </Section>
   );
 }
 
@@ -776,7 +919,7 @@ type TxList = {
   summary: {
     topups: number;
     charges: number;
-    refunds: number;
+    released: number;
     outstanding: number;
     activeWristbands: number;
   };
@@ -826,8 +969,8 @@ function TxsTab({ unitId }: { unitId: string }) {
           />
           <StatCard
             icon={ArrowUpFromLine}
-            label={t('wb.summary.refunds')}
-            value={formatMoney(s.refunds)}
+            label={t('wb.summary.released')}
+            value={formatMoney(s.released)}
             tone="amber"
           />
           <StatCard

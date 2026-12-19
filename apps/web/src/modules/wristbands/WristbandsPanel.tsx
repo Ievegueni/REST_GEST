@@ -10,7 +10,7 @@ type Summary = {
   topupsByMethod: { name: string; amount: number }[];
   charges: number;
   chargesNet: number;
-  refunds: number;
+  released: number;
   outstanding: number;
   activeWristbands: number;
   items: { code: string; name: string; qty: number; gross: number; net: number }[];
@@ -68,8 +68,8 @@ export function WristbandsPanel({
             <StatCard
               icon={ArrowUpFromLine}
               tone="amber"
-              label={t('wb.summary.refunds')}
-              value={formatMoney(data.refunds)}
+              label={t('wb.summary.released')}
+              value={formatMoney(data.released)}
             />
             <StatCard
               icon={Wallet}

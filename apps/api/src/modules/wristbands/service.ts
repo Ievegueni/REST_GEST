@@ -10,7 +10,7 @@ import { ingestAgentSales } from '../sales-import/agent';
 import type {
   activateSchema,
   chargeSchema,
-  refundSchema,
+  releaseSchema,
   topupSchema,
   transferSchema,
 } from './schemas';
@@ -18,8 +18,8 @@ import type {
 /**
  * Pulseiras: saldo pré-pago no servidor; a pulseira (QR) só tem o código.
  * Os consumos entram nas vendas como as do agente POS (sistema "Pulseiras"): receita,
- * saída de stock pelas fichas técnicas e estorno na anulação. Carregamentos e reembolsos
- * entram no fecho de caixa pelo meio de pagamento.
+ * saída de stock pelas fichas técnicas e estorno na anulação. Os carregamentos entram no fecho
+ * de caixa pelo meio de pagamento; libertar a pulseira não devolve o saldo.
  */
 export const WRISTBAND_POS = 'Pulseiras';
 
@@ -399,21 +399,20 @@ export async function voidCharge(auth: AuthContext, txId: string, unitId: string
   return getWristband(auth, w.code);
 }
 
-/** Saída: devolve o saldo (se houver) e liberta a pulseira para outro cliente. */
-export async function refund(
+/**
+ * Libertar a pulseira: fica livre para outro cliente. O saldo que sobrava NÃO é devolvido
+ * (não há reembolsos): fica registado como movimento RELEASE, sem meio de pagamento, e não
+ * entra na caixa.
+ */
+export async function release(
   auth: AuthContext,
   code: string,
-  input: z.infer<typeof refundSchema>,
+  input: z.infer<typeof releaseSchema>,
   ip?: string,
 ) {
   assertUnitAccess(auth, input.unitId);
   const w = await find(auth, code);
   assertActive(w);
-  if (w.balance > 0) {
-    if (!input.paymentMethodId)
-      throw new AppError('VALIDATION_ERROR', 'Indique o meio de pagamento do reembolso');
-    await assertMethod(auth, input.paymentMethodId);
-  }
   await auth.db.$transaction(async (t) => {
     // só se o saldo não mudou entretanto (um consumo em paralelo)
     const r = await t.wristband.updateMany({
@@ -427,15 +426,14 @@ export async function refund(
         data: {
           wristbandId: w.id,
           unitId: input.unitId,
-          type: 'REFUND',
+          type: 'RELEASE',
           amount: -w.balance,
-          paymentMethodId: input.paymentMethodId,
           holderName: w.holderName,
           userId: auth.userId,
         },
       });
   });
-  await log(auth, 'refund', w, { amount: w.balance, holderName: w.holderName }, ip);
+  await log(auth, 'release', w, { forfeited: w.balance, holderName: w.holderName }, ip);
   return getWristband(auth, code);
 }
 
@@ -563,6 +561,7 @@ export async function listTxs(auth: AuthContext, f: { unitId?: string; from: str
       // consumos líquidos de anulações
       charges: -sum('CHARGE') - sum('VOID'),
       refunds: -sum('REFUND'),
+      released: -sum('RELEASE'),
       outstanding: outstanding._sum.balance ?? 0,
       activeWristbands: outstanding._count._all,
     },
@@ -586,6 +585,139 @@ export async function cashByMethod(auth: AuthContext, unitId: string, from: Date
     _sum: { amount: true },
   });
   return new Map(rows.map((r) => [r.paymentMethodId!, r._sum.amount ?? 0]));
+}
+
+// ---------- Fecho do turno (terminal, Caixa): totais desde o fecho anterior da unidade
+
+/** Totais de [from, to[ numa unidade: o que entrou por meio de pagamento, consumos e libertações. */
+async function shiftTotals(auth: AuthContext, unitId: string, from: Date, to: Date) {
+  const where = { unitId, createdAt: { gte: from, lt: to } };
+  const byType = await auth.db.wristbandTx.groupBy({
+    by: ['type'],
+    where,
+    _sum: { amount: true },
+    _count: { _all: true },
+  });
+  const type = (t: string) => byType.find((x) => x.type === t);
+  const byMethod = await auth.db.wristbandTx.groupBy({
+    by: ['paymentMethodId'],
+    // REFUND: reembolsos antigos (já não se fazem), descontam no meio de pagamento
+    where: { ...where, type: { in: ['TOPUP', 'REFUND'] }, paymentMethodId: { not: null } },
+    _sum: { amount: true },
+    _count: { _all: true },
+  });
+  const methods = await auth.db.paymentMethod.findMany({
+    where: { id: { in: byMethod.map((m) => m.paymentMethodId!) } },
+    select: { id: true, name: true },
+  });
+  const name = new Map(methods.map((m) => [m.id, m.name]));
+  const received = byMethod
+    .map((m) => ({
+      name: name.get(m.paymentMethodId!) ?? '—',
+      amount: m._sum.amount ?? 0,
+      count: m._count._all,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+  return {
+    received,
+    receivedTotal: received.reduce((s, m) => s + m.amount, 0),
+    topups: type('TOPUP')?._count._all ?? 0,
+    // consumos líquidos de anulações
+    charges: -(type('CHARGE')?._sum.amount ?? 0) - (type('VOID')?._sum.amount ?? 0),
+    chargeCount: (type('CHARGE')?._count._all ?? 0) - (type('VOID')?._count._all ?? 0),
+    released: type('RELEASE')?._count._all ?? 0,
+    forfeited: -(type('RELEASE')?._sum.amount ?? 0),
+  };
+}
+
+export type ShiftTotals = Awaited<ReturnType<typeof shiftTotals>>;
+
+async function lastShift(auth: AuthContext, unitId: string) {
+  return auth.db.wristbandShift.findFirst({ where: { unitId }, orderBy: { to: 'desc' } });
+}
+
+/** Início do turno: fim do fecho anterior ou, no primeiro, o primeiro movimento da unidade. */
+async function shiftStart(auth: AuthContext, unitId: string, now: Date) {
+  const last = await lastShift(auth, unitId);
+  if (last) return { from: last.to, last };
+  const first = await auth.db.wristbandTx.findFirst({
+    where: { unitId },
+    orderBy: { createdAt: 'asc' },
+    select: { createdAt: true },
+  });
+  return { from: first?.createdAt ?? now, last: null };
+}
+
+const userNames = async (auth: AuthContext, ids: string[]) =>
+  new Map(
+    (
+      await auth.db.user.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, name: true },
+      })
+    ).map((u) => [u.id, u.name]),
+  );
+
+/** Turno em curso (ainda por fechar): totais até agora e o último fecho. */
+export async function currentShift(auth: AuthContext, unitId: string) {
+  assertUnitAccess(auth, unitId);
+  const now = new Date();
+  const { from, last } = await shiftStart(auth, unitId, now);
+  const names = await userNames(auth, last ? [last.userId] : []);
+  return {
+    from,
+    to: now,
+    totals: await shiftTotals(auth, unitId, from, now),
+    last: last && { id: last.id, to: last.to, userName: names.get(last.userId) ?? null },
+  };
+}
+
+/** Fecha o turno: grava os totais até agora; o turno seguinte começa aqui. */
+export async function closeShift(auth: AuthContext, unitId: string, ip?: string) {
+  assertUnitAccess(auth, unitId);
+  const now = new Date();
+  const { from, last } = await shiftStart(auth, unitId, now);
+  const totals = await shiftTotals(auth, unitId, from, now);
+  const shift = await auth.db.$transaction(async (t) => {
+    // dois fechos ao mesmo tempo: só o primeiro conta
+    const again = await t.wristbandShift.findFirst({
+      where: { unitId },
+      orderBy: { to: 'desc' },
+      select: { id: true },
+    });
+    if ((again?.id ?? null) !== (last?.id ?? null))
+      throw new AppError('CONFLICT', 'O turno acabou de ser fechado noutro terminal.');
+    return t.wristbandShift.create({
+      data: { unitId, from, to: now, totals, userId: auth.userId },
+    });
+  });
+  await audit({
+    tenantId: auth.tenantId,
+    userId: auth.userId,
+    action: 'wristband.shift_close',
+    entity: 'WristbandShift',
+    entityId: shift.id,
+    after: { unitId, from, to: now, receivedTotal: totals.receivedTotal },
+    ip,
+  });
+  const names = await userNames(auth, [auth.userId]);
+  return { ...shift, totals, userName: names.get(auth.userId) ?? null };
+}
+
+/** Fechos anteriores da unidade (reimprimir). */
+export async function listShifts(auth: AuthContext, unitId: string) {
+  assertUnitAccess(auth, unitId);
+  const shifts = await auth.db.wristbandShift.findMany({
+    where: { unitId },
+    orderBy: { to: 'desc' },
+    take: 30,
+  });
+  const names = await userNames(auth, [...new Set(shifts.map((s) => s.userId))]);
+  return shifts.map((s) => ({
+    ...s,
+    totals: s.totals as ShiftTotals,
+    userName: names.get(s.userId) ?? null,
+  }));
 }
 
 /**
@@ -661,6 +793,7 @@ export async function wristbandSummary(
     charges: -sum('CHARGE') - sum('VOID'),
     chargesNet: items.reduce((s, i) => s + i.net, 0),
     refunds: -sum('REFUND'),
+    released: -sum('RELEASE'),
     outstanding: outstanding._sum.balance ?? 0,
     activeWristbands: outstanding._count._all,
     items,

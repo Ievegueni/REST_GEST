@@ -161,11 +161,19 @@ describe('pulseiras', () => {
     expect((await sell(a)).statusCode).toBe(400);
   });
 
-  it('reembolso: devolve o saldo e liberta a pulseira para outro cliente', async () => {
+  it('libertar: a pulseira fica livre para outro cliente e o saldo não é devolvido', async () => {
     const [, b] = codes as [string, string];
-    expect((await post(`/${b}/refund`, { unitId: T.unit.id })).statusCode).toBe(400);
-    const res = await post(`/${b}/refund`, { unitId: T.unit.id, paymentMethodId: ids.nu });
+    // já não há reembolsos
+    expect(
+      (await post(`/${b}/refund`, { unitId: T.unit.id, paymentMethodId: ids.nu })).statusCode,
+    ).toBe(404);
+    const res = await post(`/${b}/release`, { unitId: T.unit.id });
     expect(res.json().data).toMatchObject({ status: 'FREE', balance: 0, holderName: null });
+    expect(await db.wristbandTx.findFirstOrThrow({ where: { type: 'RELEASE' } })).toMatchObject({
+      amount: -1580,
+      paymentMethodId: null,
+      holderName: 'Cliente A',
+    });
     // outro cliente
     await post(`/${b}/activate`, {
       unitId: T.unit.id,
@@ -181,7 +189,8 @@ describe('pulseiras', () => {
     expect(res.json().data.summary).toEqual({
       topups: 8000,
       charges: 2280 + 1140 + 1140 - 1140,
-      refunds: 1580,
+      refunds: 0,
+      released: 1580,
       outstanding: 3000,
       activeWristbands: 1,
     });
@@ -193,7 +202,8 @@ describe('pulseiras', () => {
       topups: 8000,
       charges: 3420,
       chargesNet: 3000,
-      refunds: 1580,
+      refunds: 0,
+      released: 1580,
       outstanding: 3000,
       activeWristbands: 1,
     });
@@ -205,7 +215,7 @@ describe('pulseiras', () => {
     expect(d.items).toEqual([{ code: 'CERV', name: 'Cerveja', qty: 3, gross: 3420, net: 3000 }]);
   });
 
-  it('fecho de caixa: carregamentos − reembolsos por meio de pagamento', async () => {
+  it('fecho de caixa: carregamentos por meio de pagamento (libertar não tira dinheiro)', async () => {
     const s = (
       await api('POST', '/api/cash-sessions', {
         unitId: T.unit.id,
@@ -216,8 +226,42 @@ describe('pulseiras', () => {
     const res = await api('POST', `/api/cash-sessions/${s.id}/pos-amounts`);
     const amounts = res.json().data.amounts as { paymentMethodId: string; systemAmount: number }[];
     const of = (id: string) => amounts.find((x) => x.paymentMethodId === id)?.systemAmount;
-    expect(of(ids.nu)).toBe(5000 - 1580);
+    expect(of(ids.nu)).toBe(5000);
     expect(of(ids.tpa)).toBe(3000);
+  });
+
+  it('fecho do turno: totais desde o fecho anterior, o seguinte começa do zero', async () => {
+    const q = `unitId=${T.unit.id}`;
+    const cur = (await api('GET', `/api/wristbands/shift?${q}`)).json().data;
+    expect(cur.last).toBeNull();
+    expect(cur.totals).toEqual({
+      received: [
+        { name: 'Numerário', amount: 5000, count: 1 },
+        { name: 'TPA', amount: 3000, count: 1 },
+      ],
+      receivedTotal: 8000,
+      topups: 2,
+      charges: 3420,
+      chargeCount: 2,
+      released: 1,
+      forfeited: 1580,
+    });
+    const closed = await api('POST', '/api/wristbands/shift/close', { unitId: T.unit.id });
+    expect(closed.statusCode).toBe(201);
+    expect(closed.json().data).toMatchObject({
+      totals: { receivedTotal: 8000 },
+      userName: T.user.name,
+    });
+    const next = (await api('GET', `/api/wristbands/shift?${q}`)).json().data;
+    expect(next.totals).toMatchObject({ received: [], receivedTotal: 0, topups: 0, charges: 0 });
+    expect(next.last).toMatchObject({ id: closed.json().data.id });
+    const list = (await api('GET', `/api/wristbands/shifts?${q}`)).json().data;
+    expect(list).toHaveLength(1);
+    expect(list[0].totals.receivedTotal).toBe(8000);
+    // outro tenant não vê os movimentos nem os fechos desta unidade
+    const o = (await other('GET', `/api/wristbands/shift?${q}`)).json().data;
+    expect(o).toMatchObject({ last: null, totals: { receivedTotal: 0, topups: 0 } });
+    expect((await other('GET', `/api/wristbands/shifts?${q}`)).json().data).toEqual([]);
   });
 
   it('pulseira NFC: regista o número do chip na primeira leitura', async () => {

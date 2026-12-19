@@ -233,3 +233,57 @@ export const printTopup = (
     ],
     c.logoUrl,
   );
+
+type ShiftLine = { name: string; amount: number; count: number };
+
+/** Fecho do turno: o que entrou por meio de pagamento (a entregar), consumos e libertações. */
+export const printShift = (
+  c: Common & {
+    from: string;
+    to: string;
+    totals: {
+      received: ShiftLine[];
+      receivedTotal: number;
+      charges: number;
+      chargeCount: number;
+      released: number;
+      forfeited: number;
+    };
+  },
+) =>
+  print(
+    [
+      { text: c.tenant, bold: true, center: true, size: 24 },
+      { text: c.unit, center: true },
+      { sep: true },
+      { text: 'FECHO DO TURNO', bold: true, center: true, size: 26 },
+      { text: 'Pulseiras', center: true },
+      { text: `De ${when(c.from)}`, center: true, size: 20 },
+      { text: `a ${when(c.to)}`, center: true, size: 20 },
+      { sep: true },
+      { text: 'CARREGAMENTOS', bold: true },
+      ...(c.totals.received.length
+        ? c.totals.received.map((m) => ({
+            text: `${m.name} (${m.count})`,
+            right: formatMoney(m.amount),
+          }))
+        : [{ text: 'Sem carregamentos' }]),
+      { sep: true },
+      { text: 'TOTAL', right: formatMoney(c.totals.receivedTotal), bold: true, size: 26 },
+      { sep: true },
+      { text: `Consumos (${c.totals.chargeCount})`, right: formatMoney(c.totals.charges) },
+      ...(c.totals.released
+        ? [
+            {
+              text: `Libertadas (${c.totals.released}), saldo perdido`,
+              right: formatMoney(c.totals.forfeited),
+            },
+          ]
+        : []),
+      { sep: true },
+      { text: `Fechado por ${c.operator}`, center: true, size: 18 },
+      { text: 'Assinatura:', size: 20 },
+      { text: ' ', size: 40 },
+    ],
+    c.logoUrl,
+  );

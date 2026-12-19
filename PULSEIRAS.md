@@ -15,7 +15,7 @@ Decisões tomadas:
 - A pulseira guarda só um **código QR aleatório**. O saldo e o nome do cliente ficam no servidor.
 - **Entrada / caixa**: ler a pulseira, activá-la (nome e telefone opcionais) e carregar o saldo (numerário, TPA ou Multicaixa).
 - **Bar / restaurante**: ler a pulseira, escolher os artigos (vêm das fichas técnicas, com preço) e confirmar. O saldo é descontado.
-- **Saída**: reembolsar o saldo e a pulseira fica livre para outro cliente. Em alternativa, o cliente fica com ela e usa o saldo noutro dia.
+- **Saída**: libertar a pulseira, que fica livre para outro cliente. O saldo que sobra NÃO é devolvido (não há reembolsos, decisão do cliente a 2026-12-19). Em alternativa, o cliente fica com ela e usa o saldo noutro dia.
 - **Pulseira perdida**: bloqueia-se e o saldo passa para uma nova.
 
 ## 1. Feature "extra"
@@ -26,7 +26,7 @@ Decisões tomadas:
   - Em **Definições → Plano** aparece "Extra — contacte a COMUNICA".
 - Novas permissões:
   - `wristbands.charge`: cobrar.
-  - `wristbands.manage`: activar, carregar, reembolsar, bloquear e anular.
+  - `wristbands.manage`: activar, carregar, libertar, transferir, anular e fechar o turno.
 - Novo perfil base **Bar** (`wristbands.charge`). O perfil **Caixa** recebe as duas permissões.
 - Uma migração SQL cria as permissões e os perfis nos tenants que já existem, como em `20261109213705_kitchen_permission`.
 
@@ -34,7 +34,7 @@ Decisões tomadas:
 
 - **`Wristband`**: `code` (único por tenant), `status` (`FREE` / `ACTIVE` / `BLOCKED`), `holderName`, `phone`, `balance` (inteiro AOA), `activatedAt`.
 - **`WristbandTx`**: registo imutável de movimentos.
-  - Tipos: `TOPUP`, `CHARGE`, `VOID`, `REFUND`, `TRANSFER`.
+  - Tipos: `TOPUP`, `CHARGE`, `VOID`, `TRANSFER`, `RELEASE` (libertada, saldo perdido) e `REFUND` (antigo, já não se cria).
   - Guarda `amount` com sinal (o efeito no saldo), `unitId`, `paymentMethodId?`, `clientRef?`, `items` (Json com os artigos do consumo), `voidedById?`, `userId`.
 - Cobrança **sem saldo negativo**: um `updateMany where balance >= total` atómico. Assim, dois bares não gastam o mesmo saldo ao mesmo tempo.
 - **Pedido repetido não cobra duas vezes**: `clientRef` é único por tenant. O telemóvel gera um id em cada cobrança e, se o pedido for repetido por causa da rede, devolve-se o movimento que já existe.
@@ -59,7 +59,10 @@ Decisões tomadas:
 | `POST /wristbands/:code/topup` | manage | carrega o saldo (valor + meio de pagamento) |
 | `POST /wristbands/:code/charge` | charge | cobra artigos `{ unitId, clientRef, items: [{ saleItemId, qty }] }` |
 | `POST /wristbands/tx/:id/void` | manage | anula um consumo (devolve o saldo e estorna a venda) |
-| `POST /wristbands/:code/refund` | manage | reembolsa o saldo e liberta a pulseira |
+| `POST /wristbands/:code/release` | manage | liberta a pulseira; o saldo que sobra fica perdido (RELEASE) |
+| `GET /wristbands/shift?unitId` | manage | turno em curso: totais desde o fecho anterior da unidade |
+| `POST /wristbands/shift/close` | manage | fecha o turno (grava `WristbandShift` com os totais) e o seguinte começa do zero |
+| `GET /wristbands/shifts?unitId` | manage | últimos 30 fechos da unidade |
 | `POST /wristbands/:code/transfer` | manage | passa o saldo para outra pulseira e bloqueia a antiga |
 | `GET /wristbands/menu` | charge | artigos à venda (fichas activas com preço) |
 | `GET /wristbands/txs` | manage | movimentos com filtros e resumo do dia (carregado, consumido, reembolsado, saldo por usar) |
@@ -75,7 +78,7 @@ Decisões tomadas:
 Ecrã pensado para telemóvel:
 - Leitura do QR pela câmara (biblioteca `jsQR`) ou por um leitor USB/Bluetooth, que funciona como teclado.
 - **Cobrar**: grelha de artigos, quantidades, total, saldo e confirmação.
-- **Caixa**: activar, carregar, reembolsar, transferir (a antiga fica bloqueada) e anular consumos.
+- **Caixa**: activar, carregar, libertar, transferir (a antiga fica bloqueada) e anular consumos. Botão **Fecho do turno**: recebido por meio de pagamento, consumos e libertações desde o fecho anterior; imprime o talão.
 - **Movimentos**: lista com filtros, resumo do dia e anulação.
 - O perfil **Bar** entra directo no ecrã de cobrança, como a Recepção e a Cozinha (`DashboardPage`).
 - Menu lateral com `feature: 'wristbands'`. Os textos ficam em `i18n/pt-AO.ts`.

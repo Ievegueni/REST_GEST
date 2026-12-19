@@ -139,6 +139,7 @@ model Tenant {
   wristbands             Wristband[]
   wristbandTxs           WristbandTx[]
   posCatalog             PosCatalogItem[]
+  wristbandShifts        WristbandShift[]
 }
 
 model Unit {
@@ -177,6 +178,7 @@ model Unit {
   kitchenTickets  KitchenTicket[]
   wristbandTxs    WristbandTx[]
   posCatalog      PosCatalogItem[]
+  wristbandShifts WristbandShift[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, id])
@@ -1986,9 +1988,12 @@ enum WristbandTxType {
   CHARGE
   /// anulação de um consumo (devolve o saldo e estorna a venda)
   VOID
+  /// antigo: reembolso em dinheiro (deixou de existir; ficam os movimentos já feitos)
   REFUND
   /// passagem do saldo para outra pulseira (sai de uma, entra noutra)
   TRANSFER
+  /// pulseira libertada: o saldo que sobrava fica perdido (não é devolvido, não sai da caixa)
+  RELEASE
 }
 
 /// Livro imutável de movimentos da pulseira. `amount` com sinal: efeito no saldo.
@@ -2022,6 +2027,24 @@ model WristbandTx {
   @@unique([tenantId, clientRef])
   @@index([tenantId, wristbandId, createdAt])
   @@index([tenantId, unitId, createdAt])
+}
+
+/// Fecho de turno das pulseiras numa unidade: totais de [from, to[ (o turno começa no fecho anterior).
+model WristbandShift {
+  id        String   @id @default(cuid())
+  tenantId  String   @default(dbgenerated("current_setting('app.tenant_id')"))
+  unitId    String
+  from      DateTime
+  to        DateTime
+  /// totais calculados no fecho (ver shiftTotals)
+  totals    Json
+  userId    String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  unit   Unit   @relation(fields: [tenantId, unitId], references: [tenantId, id])
+
+  @@index([tenantId, unitId, to])
 }
 
 /// Catálogo do POS por unidade (enviado pelo agente): artigo, nome e preço de venda com IVA da lista
