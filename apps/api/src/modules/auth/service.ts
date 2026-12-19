@@ -58,11 +58,13 @@ async function terminalUnit(key: string) {
   return unit;
 }
 
-/** Utilizadores com PIN e acesso às pulseiras nesta unidade (botões do ecrã de entrada). */
+/**
+ * Utilizadores com acesso às pulseiras nesta unidade (botões do ecrã de entrada).
+ * Quem ainda não tem PIN também aparece: escolhe-o no primeiro acesso.
+ */
 const terminalUserWhere = (unit: { id: string; tenantId: string }) => ({
   tenantId: unit.tenantId,
   active: true,
-  pinHash: { not: null },
   role: { permissions: { some: { code: { in: WRISTBAND_PERMS } } } },
   OR: [{ allUnits: true }, { userUnits: { some: { unitId: unit.id } } }],
 });
@@ -71,13 +73,19 @@ export async function terminalUsers(key: string) {
   const unit = await terminalUnit(key);
   const users = await prisma.user.findMany({
     where: terminalUserWhere(unit),
-    select: { id: true, name: true },
+    select: { id: true, name: true, pinHash: true },
     orderBy: { name: 'asc' },
   });
-  return { unit: { id: unit.id, name: unit.name }, users };
+  return {
+    unit: { id: unit.id, name: unit.name },
+    users: users.map(({ pinHash, ...u }) => ({ ...u, hasPin: !!pinHash })),
+  };
 }
 
-/** Entrada por PIN; 5 erros seguidos bloqueiam o PIN desse utilizador 5 minutos. */
+/**
+ * Entrada por PIN; 5 erros seguidos bloqueiam o PIN desse utilizador 5 minutos.
+ * Sem PIN ainda (primeiro acesso): o PIN enviado passa a ser o dele.
+ */
 export async function pinLogin(key: string, userId: string, pin: string, ip?: string) {
   const unit = await terminalUnit(key);
   const user = await prisma.user.findFirst({ where: { id: userId, ...terminalUserWhere(unit) } });
@@ -86,7 +94,18 @@ export async function pinLogin(key: string, userId: string, pin: string, ip?: st
     const min = Math.ceil((user.pinLockedUntil.getTime() - Date.now()) / 60_000);
     throw new AppError('FORBIDDEN', `PIN bloqueado. Tente daqui a ${min} min.`);
   }
-  if (!(await argon2.verify(user.pinHash!, pin))) {
+  if (!user.pinHash) {
+    await prisma.user.update({ where: { id: user.id }, data: { pinHash: await argon2.hash(pin) } });
+    await audit({
+      tenantId: user.tenantId,
+      userId: user.id,
+      action: 'auth.pin_set',
+      entity: 'User',
+      entityId: user.id,
+      after: { unitId: unit.id },
+      ip,
+    });
+  } else if (!(await argon2.verify(user.pinHash, pin))) {
     const failures = user.pinFailures + 1;
     const lock = failures >= PIN_MAX_FAILURES;
     await prisma.user.update({

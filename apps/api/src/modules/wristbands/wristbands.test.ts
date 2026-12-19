@@ -1,3 +1,4 @@
+import argon2 from 'argon2';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PERMISSIONS } from '@restgest/shared';
 import { buildApp } from '../../app';
@@ -298,14 +299,16 @@ describe('pulseiras', () => {
     expect(after.some((m: { name: string }) => m.name === 'Sumo natural')).toBe(false);
   });
 
-  it('terminal: chave da unidade, lista quem tem PIN, PIN errado bloqueia ao 5º', async () => {
+  it('terminal: chave da unidade, lista com/sem PIN, PIN no 1.º acesso, PIN errado bloqueia ao 5º', async () => {
     const term = (method: 'GET' | 'POST', url: string, key: string, payload?: object) =>
       app.inject({ method, url: `/api/auth${url}`, headers: { 'x-terminal-key': key }, payload });
     expect((await term('GET', '/terminal-users', 'nada')).statusCode).toBe(401);
     const key = (await api('POST', `/api/units/${T.unit.id}/wristband-key`)).json().data.key;
     expect(key).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
-    // sem PIN não aparece
-    expect((await term('GET', '/terminal-users', key)).json().data.users).toEqual([]);
+    // sem PIN também aparece (escolhe-o no primeiro acesso)
+    expect((await term('GET', '/terminal-users', key)).json().data.users).toEqual([
+      { id: T.user.id, name: T.user.name, hasPin: false },
+    ]);
     // utilizadores antigos têm o email como nome de utilizador: o formulário envia-o de volta
     const legacy = `antigo-${T.user.id}@demo.ao`;
     const u = await api('PATCH', `/api/users/${T.user.id}`, {
@@ -319,7 +322,7 @@ describe('pulseiras', () => {
     const list = (await term('GET', '/terminal-users', key)).json().data;
     expect(list).toEqual({
       unit: { id: T.unit.id, name: T.unit.name },
-      users: [{ id: T.user.id, name: T.user.name }],
+      users: [{ id: T.user.id, name: T.user.name, hasPin: true }],
     });
     const pin = (p: string) => term('POST', '/pin-login', key, { userId: T.user.id, pin: p });
     expect((await pin('12a4')).statusCode).toBe(400);
@@ -330,6 +333,12 @@ describe('pulseiras', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json().data.accessToken).toBeTruthy();
     expect(ok.headers['set-cookie']).toBeTruthy();
+    // primeiro acesso: sem PIN, o PIN enviado fica gravado e passa a ser exigido
+    await prisma.user.update({ where: { id: T.user.id }, data: { pinHash: null } });
+    // (limite de 10 pedidos/min na rota: confirma-se o PIN gravado na base)
+    expect((await pin('4321')).statusCode).toBe(200);
+    const saved = await prisma.user.findUniqueOrThrow({ where: { id: T.user.id } });
+    expect(await argon2.verify(saved.pinHash!, '4321')).toBe(true);
     // outra unidade/tenant: a chave de T não serve para o utilizador de O
     expect(
       (await term('POST', '/pin-login', key, { userId: O.user.id, pin: '1234' })).statusCode,

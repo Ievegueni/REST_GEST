@@ -15,7 +15,8 @@ import { ChargeTab, DeskTab, type MenuItem } from './WristbandsPage';
  * 3. Cobrar (e Caixa, a quem tem `wristbands.manage`) nessa unidade. A sessão não expira
  *    por inactividade: fica até alguém carregar em "Trocar utilizador".
  */
-type TerminalInfo = { unit: { id: string; name: string }; users: { id: string; name: string }[] };
+type TerminalUser = { id: string; name: string; hasPin: boolean };
+type TerminalInfo = { unit: { id: string; name: string }; users: TerminalUser[] };
 
 const KEY = 'restgest.terminalKey';
 const readKey = () => {
@@ -198,7 +199,7 @@ function UserPick({
   terminalKey: string;
   onRefresh: () => void;
 }) {
-  const [user, setUser] = useState<{ id: string; name: string } | null>(null);
+  const [user, setUser] = useState<TerminalUser | null>(null);
   if (user) return <PinPad user={user} terminalKey={terminalKey} onBack={() => setUser(null)} />;
   return (
     <Screen>
@@ -241,7 +242,7 @@ function PinPad({
   terminalKey,
   onBack,
 }: {
-  user: { id: string; name: string };
+  user: TerminalUser;
   terminalKey: string;
   onBack: () => void;
 }) {
@@ -249,6 +250,9 @@ function PinPad({
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // primeiro acesso (sem PIN): escolher e repetir; o PIN fica gravado ao entrar
+  const [first, setFirst] = useState('');
+  const choosing = !user.hasPin;
 
   const press = async (d: string) => {
     if (busy || pin.length >= PIN_LEN) return;
@@ -256,6 +260,17 @@ function PinPad({
     setPin(next);
     setError('');
     if (next.length < PIN_LEN) return;
+    if (choosing && !first) {
+      setFirst(next);
+      setPin('');
+      return;
+    }
+    if (choosing && next !== first) {
+      setFirst('');
+      setPin('');
+      setError(t('wb.term.pinMismatch'));
+      return;
+    }
     setBusy(true);
     try {
       const { accessToken } = await api<{ accessToken: string }>('/auth/pin-login', {
@@ -294,7 +309,11 @@ function PinPad({
         <div className="flex flex-col items-center gap-2">
           <UserRound className="size-10 text-gray-400" />
           <div className="text-lg font-semibold">{user.name}</div>
-          <div className="text-sm text-gray-500">{t('wb.term.enterPin')}</div>
+          <div className="text-sm text-gray-500">
+            {choosing
+              ? t(first ? 'wb.term.repeatPin' : 'wb.term.choosePin')
+              : t('wb.term.enterPin')}
+          </div>
         </div>
         <div className="flex justify-center gap-4" aria-label={t('wb.term.enterPin')}>
           {Array.from({ length: PIN_LEN }, (_, i) => (
