@@ -38,6 +38,11 @@ const schema = z.object({
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
   RUN_WORKERS: z.enum(['true', 'false']).default('true'),
   APP_URL: z.string().default('http://localhost:5173'),
+  /**
+   * off = os consumos das pulseiras não são entregues ao agente POS para imprimir nas impressoras
+   * do POS (o pedido sai só no terminal), mesmo com POS_PRINT=on no agente
+   */
+  WRISTBAND_POS_PRINT: z.enum(['on', 'off']).default('on'),
   /** zonas do POS que não vão para o ecrã de cozinha (separadas por vírgula, ex.: "Bar") */
   KDS_IGNORED_ZONES: z
     .string()

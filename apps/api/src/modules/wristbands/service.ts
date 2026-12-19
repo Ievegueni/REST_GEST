@@ -3,6 +3,7 @@ import { Prisma, type Wristband, type WristbandTx } from '@prisma/client';
 import type { z } from 'zod';
 import { audit } from '../../core/audit';
 import { assertUnitAccess, type AuthContext } from '../../core/auth';
+import { env } from '../../core/env';
 import { AppError } from '../../core/errors';
 import { prisma } from '../../core/prisma';
 import { addDays, todayLocal, zonedMidnight } from '../reports/common';
@@ -807,9 +808,10 @@ export async function wristbandSummary(
 /**
  * Agente POS: consumos da unidade ainda por imprimir nas impressoras do POS (o agente escolhe a
  * impressora pela zona de cada artigo). Só os da última meia hora: depois de uma falha longa
- * não sai uma pilha de pedidos antigos. Anulados não saem.
+ * não sai uma pilha de pedidos antigos. Anulados não saem. WRISTBAND_POS_PRINT=off: nenhum.
  */
 export async function pendingOrders(auth: AuthContext, unitId: string) {
+  if (env.WRISTBAND_POS_PRINT === 'off') return []; // impressão no POS desligada no servidor
   const txs = await auth.db.wristbandTx.findMany({
     where: {
       unitId,
