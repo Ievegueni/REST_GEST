@@ -132,13 +132,17 @@ const log = (auth: AuthContext, action: string, w: Wristband, after: object, ip?
     ip,
   });
 
-/** Pulseira com os últimos movimentos (ecrãs de cobrança e caixa). */
+/**
+ * Pulseira com os movimentos (ecrãs de cobrança e caixa): activa, todos os do cliente actual
+ * (desde a activação, para a consulta do que já consumiu); senão, os últimos 20.
+ */
 export async function getWristband(auth: AuthContext, code: string) {
   const w = await find(auth, code);
+  const current = w.status === 'ACTIVE' && w.activatedAt;
   const txs = await auth.db.wristbandTx.findMany({
-    where: { wristbandId: w.id },
+    where: { wristbandId: w.id, ...(current && { createdAt: { gte: w.activatedAt! } }) },
     orderBy: { createdAt: 'desc' },
-    take: 20,
+    take: current ? 500 : 20,
   });
   return { ...w, txs };
 }

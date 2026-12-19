@@ -287,3 +287,48 @@ export const printShift = (
     ],
     c.logoUrl,
   );
+
+type StatementTx = {
+  type: string;
+  amount: number;
+  createdAt: string;
+  voidedById: string | null;
+  items: { name: string; qty: number; price: number }[] | null;
+};
+
+/** Consulta: o que a pulseira já consumiu (cliente actual, sem os anulados) e o saldo. */
+export const printStatement = (
+  c: Common & { band: Band & { balance: number; txs: StatementTx[] } },
+) => {
+  const charges = c.band.txs
+    .filter((x) => x.type === 'CHARGE' && !x.voidedById)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const consumed = charges.reduce((s, x) => s - x.amount, 0);
+  return print(
+    [
+      { text: c.tenant, bold: true, center: true, size: 24 },
+      { text: c.unit, center: true },
+      { sep: true },
+      { text: 'CONSULTA', bold: true, center: true, size: 26 },
+      { text: when(c.at), center: true },
+      { text: `Pulseira ${c.band.code}`, center: true },
+      ...(c.band.holderName ? [{ text: c.band.holderName, center: true }] : []),
+      { sep: true },
+      ...(charges.length
+        ? charges.flatMap((x) => [
+            { text: when(x.createdAt), size: 18, bold: true },
+            ...(x.items ?? []).map((i) => ({
+              text: `${i.qty}x ${i.name}`,
+              right: formatMoney(i.price * i.qty),
+            })),
+          ])
+        : [{ text: 'Sem consumos', center: true }]),
+      { sep: true },
+      { text: 'CONSUMIDO', right: formatMoney(consumed), bold: true, size: 24 },
+      { text: 'Saldo', right: formatMoney(c.band.balance), bold: true, size: 26 },
+      { sep: true },
+      { text: `Atendido por ${c.operator}`, center: true, size: 18 },
+    ],
+    c.logoUrl,
+  );
+};

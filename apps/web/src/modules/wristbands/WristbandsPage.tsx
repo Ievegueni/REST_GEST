@@ -32,7 +32,14 @@ import { useApi } from '../../lib/useApi';
 import { today } from '../hr/types';
 import { UnitSelect, useUnitChoice } from '../hr/UnitSelect';
 import { Scanner } from './Scanner';
-import { canAutoPrint, printCharge, printOrder, printShift, printTopup } from './receipt';
+import {
+  canAutoPrint,
+  printCharge,
+  printOrder,
+  printShift,
+  printStatement,
+  printTopup,
+} from './receipt';
 
 type Status = 'FREE' | 'ACTIVE' | 'BLOCKED';
 type TxType = 'TOPUP' | 'CHARGE' | 'VOID' | 'REFUND' | 'TRANSFER' | 'RELEASE';
@@ -43,7 +50,7 @@ type Tx = {
   createdAt: string;
   voidedById: string | null;
   holderName: string | null;
-  items: { name: string; qty: number }[] | null;
+  items: { name: string; qty: number; price: number }[] | null;
 };
 type Wristband = {
   id: string;
@@ -184,11 +191,11 @@ export function ChargeTab({ unitId }: { unitId: string }) {
   const info = useReceiptInfo(unitId);
   const [sale, setSale] = useState<Sale | null>(null);
   const [printError, setPrintError] = useState('');
-  const printSale = async (s: Sale, what: 'order' | 'receipt' | 'both') => {
+  const printSale = async (s: Sale, what: 'order' | 'receipt') => {
     setPrintError('');
     try {
-      if (what !== 'receipt') await printOrder({ ...info, ...s, holderName: s.band.holderName });
-      if (what !== 'order') await printCharge({ ...info, ...s });
+      if (what === 'order') await printOrder({ ...info, ...s, holderName: s.band.holderName });
+      else await printCharge({ ...info, ...s });
     } catch (e) {
       setPrintError(t('wb.print.error', { msg: (e as Error).message }));
     }
@@ -229,6 +236,23 @@ export function ChargeTab({ unitId }: { unitId: string }) {
   return (
     <div className="space-y-4">
       <BandCard band={band} onReset={next} />
+      {band.status === 'ACTIVE' && !done && (
+        <button
+          className={`${secondaryCls} w-full py-3`}
+          onClick={async () => {
+            setPrintError('');
+            try {
+              await printStatement({ ...info, at: new Date().toISOString(), band });
+            } catch (e) {
+              setPrintError(t('wb.print.error', { msg: (e as Error).message }));
+            }
+          }}
+        >
+          <Printer className="size-5" />
+          {t('wb.print.statement')}
+        </button>
+      )}
+      {!done && printError && <p className="text-sm text-red-600">{printError}</p>}
       {band.status === 'FREE' && <ErrorBox>{t('wb.notActive')}</ErrorBox>}
       {band.status === 'BLOCKED' && <ErrorBox>{t('wb.blocked')}</ErrorBox>}
       {done && (
@@ -358,8 +382,8 @@ export function ChargeTab({ unitId }: { unitId: string }) {
                       balance: r.wristband.balance,
                     };
                     setSale(s);
-                    // no terminal sai logo o pedido (para o bar) e o talão do cliente
-                    if (canAutoPrint()) void printSale(s, 'both');
+                    // no terminal sai logo só o pedido; o talão do cliente fica no botão
+                    if (canAutoPrint()) void printSale(s, 'order');
                   } catch (e) {
                     setError((e as Error).message); // mesma ref: repetir não cobra duas vezes
                   } finally {

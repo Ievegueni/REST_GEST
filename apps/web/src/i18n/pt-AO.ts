@@ -998,6 +998,7 @@ export const ptAO = {
   'wb.tab.prices': 'Artigos',
   'wb.print.order': 'Pedido (bar)',
   'wb.print.receipt': 'Talão cliente',
+  'wb.print.statement': 'Imprimir consulta (o que já consumiu)',
   'wb.print.topup': 'Imprimir talão do carregamento ({amount})',
   'wb.print.error': 'Impressora: {msg}',
   'wb.tab.bands': 'Pulseiras',
