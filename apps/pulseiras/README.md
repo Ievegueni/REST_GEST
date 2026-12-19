@@ -27,8 +27,8 @@ Precisa do Android SDK (Android Studio) e JDK 17+. `local.properties` com `sdk.d
   (perfil **Bar** só cobra; **Caixa**/Gerente também activa, carrega e reembolsa).
 - O PIN (4 números) define-se em Definições → Utilizadores. 5 PINs errados seguidos bloqueiam esse
   utilizador 5 minutos.
-- A sessão **não termina por inactividade**: fica até alguém carregar em "Trocar utilizador"
-  (renova-se sozinha durante 30 dias de uso; a app grava a sessão quando vai para segundo plano).
+- **5 minutos sem actividade** (toque, tecla ou pulseira lida) a sessão sai sozinha e volta à escolha
+  do utilizador; conta também com a app fechada ou em segundo plano. "Trocar utilizador" sai logo.
 
 O endereço tem de ser **https** (a câmara no browser só funciona em https ou localhost).
 Voltar: mudar o servidor ou sair.

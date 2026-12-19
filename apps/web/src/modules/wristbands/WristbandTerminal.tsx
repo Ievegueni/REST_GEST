@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Delete, Moon, Sun, UserRound, Users } from 'lucide-react';
 import { buttonCls, ErrorBox, inputCls, secondaryCls } from '../../components/ui';
 import { useCan, useFeature, useSession } from '../../features/session';
@@ -6,14 +6,15 @@ import { t } from '../../i18n';
 import { api, ApiError } from '../../lib/api';
 import { formatMoney } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
+import { NFC_EVENT } from './Scanner';
 import { ChargeTab, DeskTab, type MenuItem } from './WristbandsPage';
 
 /**
  * Terminal das pulseiras (app Android `apps/pulseiras`): ecrã inteiro, sem menu nem marca.
  * 1. Liga-se uma vez à unidade com a chave do terminal (Definições → Pulseiras).
  * 2. Escolhe-se o utilizador num botão e entra-se com o PIN de 4 números (teclado no ecrã).
- * 3. Cobrar (e Caixa, a quem tem `wristbands.manage`) nessa unidade. A sessão não expira
- *    por inactividade: fica até alguém carregar em "Trocar utilizador".
+ * 3. Cobrar (e Caixa, a quem tem `wristbands.manage`) nessa unidade. Sem tocar no ecrã nem
+ *    ler pulseiras durante 5 minutos, a sessão sai sozinha e volta à escolha do utilizador.
  */
 type TerminalUser = { id: string; name: string; hasPin: boolean };
 type TerminalInfo = { unit: { id: string; name: string }; users: TerminalUser[] };
@@ -277,6 +278,7 @@ function PinPad({
         body: { userId: user.id, pin: next },
         headers: keyHeader(terminalKey),
       });
+      markActivity(); // entrada nova: não herda a inactividade da sessão anterior
       await loginWithToken(accessToken);
     } catch (e) {
       setError((e as Error).message);
@@ -343,6 +345,44 @@ function PinPad({
   );
 }
 
+const IDLE_MS = 5 * 60_000;
+const LAST_ACTIVITY = 'rg-terminal-last-activity';
+const markActivity = () => localStorage.setItem(LAST_ACTIVITY, String(Date.now()));
+
+/**
+ * Sai ao fim de IDLE_MS sem actividade (toque, tecla ou pulseira lida). A última actividade fica
+ * no armazenamento local: com a app fechada ou em segundo plano o tempo continua a contar.
+ */
+function useIdleLogout(logout: () => void) {
+  // o logout do contexto muda a cada render: o efeito só corre uma vez, com a versão actual
+  const out = useRef(logout);
+  useEffect(() => {
+    out.current = logout;
+  });
+  useEffect(() => {
+    const touch = markActivity;
+    const check = () => {
+      const last = Number(localStorage.getItem(LAST_ACTIVITY)) || Date.now();
+      if (Date.now() - last >= IDLE_MS) {
+        localStorage.removeItem(LAST_ACTIVITY);
+        void out.current();
+      }
+    };
+    check(); // app reaberta depois de muito tempo parada (a entrada por PIN marca a hora)
+    touch();
+    const events = ['pointerdown', 'keydown', NFC_EVENT] as const;
+    events.forEach((e) => window.addEventListener(e, touch));
+    const onVisible = () => document.visibilityState === 'visible' && check();
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = setInterval(check, 15_000);
+    return () => {
+      events.forEach((e) => window.removeEventListener(e, touch));
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(timer);
+    };
+  }, []);
+}
+
 /** Terminal a trabalhar: unidade fixa (a do terminal), Cobrar e Caixa conforme o perfil. */
 function Working({ unit, theme }: { unit: { id: string; name: string } | null; theme: ReactNode }) {
   const { session, logout } = useSession();
@@ -357,6 +397,7 @@ function Working({ unit, theme }: { unit: { id: string; name: string } | null; t
   ];
   const current = tabs.includes(tab) ? tab : tabs[0];
   const unitId = unit?.id ?? session?.units[0]?.id ?? '';
+  useIdleLogout(logout);
 
   return (
     <Screen>
